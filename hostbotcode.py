@@ -102,6 +102,7 @@ YOUR_USERNAME = os.environ.get('YOUR_USERNAME', '@Chocopie_paglu')
 UPDATES_CHANNEL = os.environ.get('UPDATES_CHANNEL', '@Aadixbots')
 SUPPORT_GROUP_ID = os.environ.get('SUPPORT_GROUP_ID', '-1004445995145').strip()
 SUPPORT_GROUP_URL = os.environ.get('SUPPORT_GROUP_URL', 'https://t.me/Aadixbots').strip()
+START_IMAGE_URL = 'https://raw.githubusercontent.com/aadiuuuu-spec/Aadi-Hosting-/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg'
 
 # Portable persistent storage: set DATA_DIR to a mounted persistent directory
 # on any provider; otherwise data is stored beside this script.
@@ -2164,7 +2165,7 @@ def _logic_send_welcome(message):
     chat_id = message.chat.id
     user_name = message.from_user.first_name
     user_username = message.from_user.username
-    photo_file_id = None
+    photo_file_id = START_IMAGE_URL
 
     if is_user_banned(user_id):
         bot.send_message(chat_id, "🚫 You are banned from using this bot.")
@@ -2184,12 +2185,12 @@ def _logic_send_welcome(message):
         # Only notify owner about brand-new users (not re-registrations)
         if user_id not in user_files:
             user_bio = "No bio"
-            photo_file_id = None
+            notification_photo_file_id = None
             try: user_bio = bot.get_chat(user_id).bio or "No bio"
             except Exception: pass
             try:
                 photos = bot.get_user_profile_photos(user_id, limit=1)
-                if photos.photos: photo_file_id = photos.photos[0][-1].file_id
+                if photos.photos: notification_photo_file_id = photos.photos[0][-1].file_id
             except Exception: pass
             try:
                 def _md_escape(text):
@@ -2208,7 +2209,7 @@ def _logic_send_welcome(message):
                     f"📝 *Bio:* {safe_bio}\n"
                     f"──────────────────────")
                 bot.send_message(OWNER_ID, notif, parse_mode='Markdown')
-                if photo_file_id: bot.send_photo(OWNER_ID, photo_file_id, caption=f"New user {user_id}")
+                if notification_photo_file_id: bot.send_photo(OWNER_ID, notification_photo_file_id, caption=f"New user {user_id}")
             except Exception as e: logger.error(f"Failed to notify owner: {e}")
 
     file_limit = get_user_file_limit(user_id)
@@ -2222,7 +2223,7 @@ def _logic_send_welcome(message):
         if expiry_date and expiry_date > datetime.now():
             user_status = "⭐ Premium"
             days_left = (expiry_date - datetime.now()).days
-            expiry_info = f"\\n⏳ <b>Subscription expires in:</b> <b>{days_left} days</b>"
+            expiry_info = f"\n⏳ <b>Subscription expires in:</b> <b>{days_left} days</b>"
         else:
             user_status = "🆓 Free User"
             remove_subscription_db(user_id)
@@ -2230,14 +2231,14 @@ def _logic_send_welcome(message):
 
     welcome_msg = _ui_card(
         "Aadi X Host",
-        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome back!\\n\\n"
-        f"🆔 <b>ID:</b> <code>{user_id}</code>\\n"
-        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\\n"
-        f"🏖️ <b>Rank:</b> {html.escape(user_status)}{expiry_info}\\n"
-        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(limit_str)}</code>\\n\\n"
-        f"⚡ <b>What can I do for you?</b>\\n"
-        f"› Upload <code>.py</code> / <code>.js</code> scripts or <code>.zip</code> archives\\n"
-        f"› Run &amp; manage your bots 24/7\\n"
+        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome back!\n\n"
+        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
+        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\n"
+        f"🏖️ <b>Rank:</b> {html.escape(user_status)}{expiry_info}\n"
+        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(limit_str)}</code>\n\n"
+        f"⚡ <b>What can I do for you?</b>\n"
+        f"› Upload <code>.py</code> / <code>.js</code> scripts or <code>.zip</code> archives\n"
+        f"› Run &amp; manage your bots 24/7\n"
         f"› Auto-install missing packages",
         footer="Tap a button below to get started."
     )
@@ -2297,15 +2298,17 @@ def _logic_upload_file(message):
 def _logic_check_files(message):
     user_id = message.from_user.id
     user_files_list = user_files.get(user_id, [])
-    if not user_files_list:
-        bot.reply_to(message, "📂 *Your Projects*\n\n_You have no projects yet._\n\nUse 📤 *Upload File* to add your first script!", parse_mode='Markdown')
-        return
     markup = types.InlineKeyboardMarkup(row_width=1)
+    if not user_files_list:
+        text = _ui_card("Your Projects", "📂 <b>No projects yet.</b>\n\nUpload your first <code>.py</code>, <code>.js</code> or <code>.zip</code> project to get started.", "Use the Upload File button below.")
+        bot.reply_to(message, text, reply_markup=markup, parse_mode='HTML')
+        return
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
         markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
-    bot.reply_to(message, "📂 *Your projects:*\nTap to manage.", reply_markup=markup, parse_mode='Markdown')
+    text = _ui_card("Your Projects", f"📁 <b>{len(user_files_list)} project(s)</b>\n\nSelect a project below to manage its status, logs and settings.", "Green = running · Red = stopped.")
+    bot.reply_to(message, text, reply_markup=markup, parse_mode='HTML')
 
 def _logic_bot_speed(message):
     user_id = message.from_user.id
@@ -2322,14 +2325,14 @@ def _logic_bot_speed(message):
             user_level = "⭐ Premium"
         else: user_level = "🆓 Free User"
         rating = "✅ Excellent" if response_time < 300 else ("⚠️ Moderate" if response_time < 800 else "🔴 Slow")
-        speed_msg = (
-            f"⚡ *Bot Speed & Status*\n"
-            f"──────────────────────\n\n"
-            f"🏓 *API Response:* `{response_time} ms` {rating}\n"
-            f"🚦 *Bot Status:* {status}\n"
-            f"🏖️ *Your Rank:* {user_level}\n"
-            f"──────────────────────")
-        bot.edit_message_text(speed_msg, chat_id, wait_msg.message_id, parse_mode='Markdown')
+        speed_msg = _ui_card(
+            "Bot Speed & Status",
+            f"🏓 <b>API Response:</b> <code>{response_time} ms</code> {html.escape(rating)}\n"
+            f"🚦 <b>Bot Status:</b> {html.escape(status)}\n"
+            f"🏖️ <b>Your Rank:</b> {html.escape(user_level)}",
+            "Live response measurement."
+        )
+        bot.edit_message_text(speed_msg, chat_id, wait_msg.message_id, parse_mode='HTML')
     except Exception as e:
         logger.error(f"Error during speed test: {e}")
         bot.edit_message_text("❌ Error during speed test.", chat_id, wait_msg.message_id)
@@ -2372,22 +2375,20 @@ def _logic_my_info(message):
         if sk.startswith(f"{user_id}_") and is_bot_running(user_id, sk.split('_', 1)[1])
     )
     is_banned = "🚫 Yes" if is_user_banned(user_id) else "✅ No"
-    info_msg = (
-        f"👤 *My Profile*\n"
-        f"──────────────────────\n\n"
-        f"🆔 *User ID:* `{user_id}`\n"
-        f"📛 *Name:* {user_name}\n"
-        f"✳️ *Username:* `@{user_username or 'Not set'}`\n"
-        f"🏖️ *Rank:* {user_status}{expiry_info}\n"
-        f"🚫 *Banned:* {is_banned}\n\n"
-        f"──────────────────────\n"
-        f"📁 *Projects:* `{current_files} / {limit_str}`\n"
-        f"🟢 *Running Scripts:* `{running_count}`\n"
-        f"──────────────────────"
+    info_msg = _ui_card(
+        "My Profile",
+        f"👤 <b>{html.escape(str(user_name or 'User'))}</b>\n"
+        f"🆔 <b>User ID:</b> <code>{user_id}</code>\n"
+        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\n"
+        f"🏖️ <b>Rank:</b> {html.escape(str(user_status))}{expiry_info}\n"
+        f"🚫 <b>Banned:</b> {html.escape(str(is_banned))}\n\n"
+        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(str(limit_str))}</code>\n"
+        f"🟢 <b>Running Scripts:</b> <code>{running_count}</code>",
+        "Your account overview."
     )
     markup = types.InlineKeyboardMarkup()
     markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
-    bot.reply_to(message, info_msg, reply_markup=markup, parse_mode='Markdown')
+    bot.reply_to(message, info_msg, reply_markup=markup, parse_mode='HTML')
 
 def _logic_subscriptions_panel(message):
     if message.from_user.id not in admin_ids:
