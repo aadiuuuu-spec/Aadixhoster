@@ -154,7 +154,7 @@ def _ui_card(title, body, footer=None):
     parts = [f"✦ <b>{html.escape(_small_caps(title))}</b> ✦", "<blockquote>", body or "<i>No details available.</i>", "</blockquote>"]
     if footer:
         parts.extend(["", f"<i>{html.escape(str(footer))}</i>"])
-    return "\\n".join(parts)
+    return "\n".join(parts)
 # --- End presentation helpers ---
 BOT_START_TIME = time.time()
 
