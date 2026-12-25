@@ -13,6 +13,7 @@ import psutil
 import sqlite3
 import threading
 import re
+import html
 import sys
 import venv
 import atexit
@@ -101,6 +102,7 @@ YOUR_USERNAME = os.environ.get('YOUR_USERNAME', '@Chocopie_paglu')
 UPDATES_CHANNEL = os.environ.get('UPDATES_CHANNEL', '@Aadixbots')
 SUPPORT_GROUP_ID = os.environ.get('SUPPORT_GROUP_ID', '-1004445995145').strip()
 SUPPORT_GROUP_URL = os.environ.get('SUPPORT_GROUP_URL', 'https://t.me/Aadixbots').strip()
+START_IMAGE_URL = 'https://raw.githubusercontent.com/aadiuuuu-spec/Aadi-Hosting-/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg'
 
 # Portable persistent storage: set DATA_DIR to a mounted persistent directory
 # on any provider; otherwise data is stored beside this script.
@@ -124,6 +126,37 @@ os.makedirs(IROTECH_DIR, exist_ok=True)
 os.makedirs(PENDING_ZIPS_DIR, exist_ok=True)
 
 bot = telebot.TeleBot(TOKEN)
+
+# --- UI-only presentation helpers (matched to Aadi-Hosting) ---
+_SMALL_CAPS = str.maketrans({
+    "a":"ᴀ","b":"ʙ","c":"ᴄ","d":"ᴅ","e":"ᴇ","f":"ғ","g":"ɢ","h":"ʜ","i":"ɪ","j":"ᴊ",
+    "k":"ᴋ","l":"ʟ","m":"ᴍ","n":"ɴ","o":"ᴏ","p":"ᴘ","q":"ǫ","r":"ʀ","s":"ꜱ","t":"ᴛ",
+    "u":"ᴜ","v":"ᴠ","w":"ᴡ","x":"x","y":"ʏ","z":"ᴢ",
+})
+_RESTORE_SMALL_CAPS = str.maketrans({
+    "ᴀ":"a","ʙ":"b","ᴄ":"c","ᴅ":"d","ᴇ":"e","ғ":"f","ɢ":"g","ʜ":"h","ɪ":"i","ᴊ":"j",
+    "ᴋ":"k","ʟ":"l","ᴍ":"m","ɴ":"n","ᴏ":"o","ᴘ":"p","ǫ":"q","ʀ":"r","ꜱ":"s","ᴛ":"t",
+    "ᴜ":"u","ᴠ":"v","ᴡ":"w","ʏ":"y",
+})
+
+def _small_caps(value):
+    return str(value).lower().translate(_SMALL_CAPS)
+
+def _restore_small_caps(value):
+    return str(value or "").translate(_RESTORE_SMALL_CAPS).title()
+
+def _inline_button(text, *args, **kwargs):
+    return types.InlineKeyboardButton(_small_caps(text), *args, **kwargs)
+
+def _keyboard_button(text, *args, **kwargs):
+    return types.KeyboardButton(_small_caps(text), *args, **kwargs)
+
+def _ui_card(title, body, footer=None):
+    parts = [f"✦ <b>{html.escape(_small_caps(title))}</b> ✦", "<blockquote>", body or "<i>No details available.</i>", "</blockquote>"]
+    if footer:
+        parts.extend(["", f"<i>{html.escape(str(footer))}</i>"])
+    return "\n".join(parts)
+# --- End presentation helpers ---
 BOT_START_TIME = time.time()
 
 # --- Data structures ---
@@ -416,8 +449,8 @@ def check_force_join(message):
     if not is_user_in_channel(user_id, SUPPORT_GROUP_ID):
         markup = types.InlineKeyboardMarkup(row_width=1)
         if SUPPORT_GROUP_URL:
-            markup.add(types.InlineKeyboardButton("💬 Join Support Group", url=SUPPORT_GROUP_URL))
-        markup.add(types.InlineKeyboardButton("✅ I've Joined — Verify", callback_data="check_joined"))
+            markup.add(_inline_button("💬 Join Support Group", url=SUPPORT_GROUP_URL))
+        markup.add(_inline_button("✅ I've Joined — Verify", callback_data="check_joined"))
         bot.send_message(message.chat.id,
             "🔒 *Support Group Membership Required*\n\nJoin our support group to upload, host, start or restart projects.\n\nAfter joining, tap *I've Joined — Verify*.",
             parse_mode='Markdown', reply_markup=markup)
@@ -431,10 +464,10 @@ def check_force_join(message):
     for e in unjoined:
         url = e.get('invite_link') or (f"https://t.me/{e['channel'].lstrip('@')}" if e['channel'].startswith('@') else None)
         if url:
-            markup.add(types.InlineKeyboardButton(f"📢 Join {e['title']}", url=url))
+            markup.add(_inline_button(f"📢 Join {e['title']}", url=url))
         else:
-            markup.add(types.InlineKeyboardButton(f"📢 {e['title']} (contact admin for link)", callback_data='noop'))
-    markup.add(types.InlineKeyboardButton("✅ I've Joined All", callback_data="check_joined"))
+            markup.add(_inline_button(f"📢 {e['title']} (contact admin for link)", callback_data='noop'))
+    markup.add(_inline_button("✅ I've Joined All", callback_data="check_joined"))
 
     if len(unjoined) == 1:
         text = (f"⚠️ *Access Restricted!*\n\n"
@@ -1640,26 +1673,26 @@ def remove_pending_zip_db(user_id, project_name):
 def create_main_menu_inline(user_id):
     markup = types.InlineKeyboardMarkup(row_width=2)
     buttons = [
-        types.InlineKeyboardButton('📢 Updates Channel', url=f'https://t.me/{UPDATES_CHANNEL.replace("@", "")}'),
-        types.InlineKeyboardButton('📤 Upload File', callback_data='upload'),
-        types.InlineKeyboardButton('📂 Check Files', callback_data='check_files'),
-        types.InlineKeyboardButton('⚡ Bot Speed', callback_data='speed'),
-        types.InlineKeyboardButton('📊 Statistics', callback_data='stats'),
-        types.InlineKeyboardButton('📦 Manual Install', callback_data='manual_install'),
-        types.InlineKeyboardButton('👤 My Info', callback_data='my_info'),
-        types.InlineKeyboardButton('📞 Contact Owner', url=f'https://t.me/{YOUR_USERNAME.replace("@", "")}')
+        _inline_button('📢 Updates Channel', url=f'https://t.me/{UPDATES_CHANNEL.replace("@", "")}'),
+        _inline_button('📤 Upload File', callback_data='upload'),
+        _inline_button('📂 Check Files', callback_data='check_files'),
+        _inline_button('⚡ Bot Speed', callback_data='speed'),
+        _inline_button('📊 Statistics', callback_data='stats'),
+        _inline_button('📦 Manual Install', callback_data='manual_install'),
+        _inline_button('👤 My Info', callback_data='my_info'),
+        _inline_button('📞 Contact Owner', url=f'https://t.me/{YOUR_USERNAME.replace("@", "")}')
     ]
     if user_id in admin_ids:
         admin_buttons = [
-            types.InlineKeyboardButton('💳 Subscriptions', callback_data='subscription'),        # 0
-            types.InlineKeyboardButton('🔒 Lock Bot' if not bot_locked else '🔓 Unlock Bot',
+            _inline_button('💳 Subscriptions', callback_data='subscription'),        # 0
+            _inline_button('🔒 Lock Bot' if not bot_locked else '🔓 Unlock Bot',
                                        callback_data='lock_bot' if not bot_locked else 'unlock_bot'),  # 1
-            types.InlineKeyboardButton('📢 Broadcast', callback_data='broadcast'),               # 2
-            types.InlineKeyboardButton('👑 Admin Panel', callback_data='admin_panel'),           # 3
-            types.InlineKeyboardButton('🟢 Run All Scripts', callback_data='run_all_scripts'),   # 4
-            types.InlineKeyboardButton('👥 User Management', callback_data='user_management'),   # 5
-            types.InlineKeyboardButton('📋 Pending Files', callback_data='pending_files'),       # 6
-            types.InlineKeyboardButton('📢 Channel Add', callback_data='channel_add'),           # 7
+            _inline_button('📢 Broadcast', callback_data='broadcast'),               # 2
+            _inline_button('👑 Admin Panel', callback_data='admin_panel'),           # 3
+            _inline_button('🟢 Run All Scripts', callback_data='run_all_scripts'),   # 4
+            _inline_button('👥 User Management', callback_data='user_management'),   # 5
+            _inline_button('📋 Pending Files', callback_data='pending_files'),       # 6
+            _inline_button('📢 Channel Add', callback_data='channel_add'),           # 7
         ]
         # Admin layout:
         # ["📢 Updates Channel"]
@@ -1705,36 +1738,36 @@ def create_reply_keyboard_main_menu(user_id):
                     resolved.append("🔓 Unlock Bot" if bot_locked else "🔒 Lock Bot")
                 else:
                     resolved.append(text)
-            markup.add(*[types.KeyboardButton(t) for t in resolved])
+            markup.add(*[_keyboard_button(t) for t in resolved])
     else:
         for row_buttons_text in COMMAND_BUTTONS_LAYOUT_USER_SPEC:
-            markup.add(*[types.KeyboardButton(text) for text in row_buttons_text])
+            markup.add(*[_keyboard_button(text) for text in row_buttons_text])
     return markup
 
 def create_control_buttons(script_owner_id, project_name, is_running=True, back_callback='check_files'):
     markup = types.InlineKeyboardMarkup(row_width=2)
     if is_running:
         markup.row(
-            types.InlineKeyboardButton("🔴 Stop", callback_data=f'stop_{script_owner_id}_{project_name}'),
-            types.InlineKeyboardButton("🔄 Restart", callback_data=f'restart_{script_owner_id}_{project_name}')
+            _inline_button("🔴 Stop", callback_data=f'stop_{script_owner_id}_{project_name}'),
+            _inline_button("🔄 Restart", callback_data=f'restart_{script_owner_id}_{project_name}')
         )
         markup.row(
-            types.InlineKeyboardButton("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}'),
-            types.InlineKeyboardButton("📜 Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
+            _inline_button("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}'),
+            _inline_button("📜 Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
         )
     else:
         markup.row(
-            types.InlineKeyboardButton("🟢 Start", callback_data=f'start_{script_owner_id}_{project_name}'),
-            types.InlineKeyboardButton("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}')
+            _inline_button("🟢 Start", callback_data=f'start_{script_owner_id}_{project_name}'),
+            _inline_button("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}')
         )
         markup.row(
-            types.InlineKeyboardButton("📜 View Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
+            _inline_button("📜 View Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
         )
     markup.row(
-        types.InlineKeyboardButton("✏️ Change Main File", callback_data=f'changemain_{script_owner_id}_{project_name}')
+        _inline_button("✏️ Change Main File", callback_data=f'changemain_{script_owner_id}_{project_name}')
     )
     back_label = "🔙 Back to Projects" if back_callback == 'check_files' else "🔙 Back to User's Projects"
-    markup.add(types.InlineKeyboardButton(back_label, callback_data=back_callback))
+    markup.add(_inline_button(back_label, callback_data=back_callback))
     return markup
 
 def _extract_back_callback(call):
@@ -1757,38 +1790,38 @@ def _extract_back_callback(call):
 def create_admin_panel():
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
-        types.InlineKeyboardButton('➕ Add Admin', callback_data='add_admin'),
-        types.InlineKeyboardButton('➖ Remove Admin', callback_data='remove_admin')
+        _inline_button('➕ Add Admin', callback_data='add_admin'),
+        _inline_button('➖ Remove Admin', callback_data='remove_admin')
     )
-    markup.row(types.InlineKeyboardButton('📋 List Admins', callback_data='list_admins'))
-    markup.row(types.InlineKeyboardButton('🔙 Back to Main', callback_data='back_to_main'))
+    markup.row(_inline_button('📋 List Admins', callback_data='list_admins'))
+    markup.row(_inline_button('🔙 Back to Main', callback_data='back_to_main'))
     return markup
 
 def create_subscription_menu():
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
-        types.InlineKeyboardButton('➕ Add Subscription', callback_data='add_subscription'),
-        types.InlineKeyboardButton('➖ Remove Subscription', callback_data='remove_subscription')
+        _inline_button('➕ Add Subscription', callback_data='add_subscription'),
+        _inline_button('➖ Remove Subscription', callback_data='remove_subscription')
     )
-    markup.row(types.InlineKeyboardButton('🔍 Check Subscription', callback_data='check_subscription'))
-    markup.row(types.InlineKeyboardButton('🔙 Back to Main', callback_data='back_to_main'))
+    markup.row(_inline_button('🔍 Check Subscription', callback_data='check_subscription'))
+    markup.row(_inline_button('🔙 Back to Main', callback_data='back_to_main'))
     return markup
 
 def create_user_management_menu():
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
-        types.InlineKeyboardButton('🚫 Ban User', callback_data='ban_user'),
-        types.InlineKeyboardButton('✅ Unban User', callback_data='unban_user')
+        _inline_button('🚫 Ban User', callback_data='ban_user'),
+        _inline_button('✅ Unban User', callback_data='unban_user')
     )
     markup.row(
-        types.InlineKeyboardButton('👤 User Info', callback_data='user_info'),
-        types.InlineKeyboardButton('👥 All Users', callback_data='all_users')
+        _inline_button('👤 User Info', callback_data='user_info'),
+        _inline_button('👥 All Users', callback_data='all_users')
     )
     markup.row(
-        types.InlineKeyboardButton('🔧 Set User Limit', callback_data='set_user_limit'),
-        types.InlineKeyboardButton('🗑️ Remove User Limit', callback_data='remove_user_limit')
+        _inline_button('🔧 Set User Limit', callback_data='set_user_limit'),
+        _inline_button('🗑️ Remove User Limit', callback_data='remove_user_limit')
     )
-    markup.row(types.InlineKeyboardButton('🔙 Back to Main', callback_data='back_to_main'))
+    markup.row(_inline_button('🔙 Back to Main', callback_data='back_to_main'))
     return markup
 
 # ============================================================
@@ -2132,7 +2165,7 @@ def _logic_send_welcome(message):
     chat_id = message.chat.id
     user_name = message.from_user.first_name
     user_username = message.from_user.username
-    photo_file_id = None
+    photo_file_id = START_IMAGE_URL
 
     if is_user_banned(user_id):
         bot.send_message(chat_id, "🚫 You are banned from using this bot.")
@@ -2152,12 +2185,12 @@ def _logic_send_welcome(message):
         # Only notify owner about brand-new users (not re-registrations)
         if user_id not in user_files:
             user_bio = "No bio"
-            photo_file_id = None
+            notification_photo_file_id = None
             try: user_bio = bot.get_chat(user_id).bio or "No bio"
             except Exception: pass
             try:
                 photos = bot.get_user_profile_photos(user_id, limit=1)
-                if photos.photos: photo_file_id = photos.photos[0][-1].file_id
+                if photos.photos: notification_photo_file_id = photos.photos[0][-1].file_id
             except Exception: pass
             try:
                 def _md_escape(text):
@@ -2176,7 +2209,7 @@ def _logic_send_welcome(message):
                     f"📝 *Bio:* {safe_bio}\n"
                     f"──────────────────────")
                 bot.send_message(OWNER_ID, notif, parse_mode='Markdown')
-                if photo_file_id: bot.send_photo(OWNER_ID, photo_file_id, caption=f"New user {user_id}")
+                if notification_photo_file_id: bot.send_photo(OWNER_ID, notification_photo_file_id, caption=f"New user {user_id}")
             except Exception as e: logger.error(f"Failed to notify owner: {e}")
 
     file_limit = get_user_file_limit(user_id)
@@ -2190,39 +2223,35 @@ def _logic_send_welcome(message):
         if expiry_date and expiry_date > datetime.now():
             user_status = "⭐ Premium"
             days_left = (expiry_date - datetime.now()).days
-            expiry_info = f"\n⏳ Subscription expires in: *{days_left} days*"
+            expiry_info = f"\n⏳ <b>Subscription expires in:</b> <b>{days_left} days</b>"
         else:
             user_status = "🆓 Free User"
             remove_subscription_db(user_id)
     else: user_status = "🆓 Free User"
 
-    welcome_msg = (
-        f"╔═════════════════════╗\n"
-        f"      🚀 ˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼\n"
-        f"╚═════════════════════╝\n"
-        f"👋 Hey *{user_name}*, welcome back!\n\n"
-        f"──────────────────────\n"
-        f"🆔 *ID:* `{user_id}`\n"
-        f"✳️ *Username:* `@{user_username or 'Not set'}`\n"
-        f"🏖️ *Rank:* {user_status}{expiry_info}\n"
-        f"📁 *Projects:* `{current_files}` / `{limit_str}`\n"
-        f"──────────────────────\n\n"
-        f"⚡ *What can I do for you?*\n"
-        f"› Upload `.py` / `.js` scripts or `.zip` archives\n"
-        f"› Run & manage your bots 24/7\n"
-        f"› Auto-install missing packages\n\n"
-        f"👇 *Tap a button below to get started!*"
+    welcome_msg = _ui_card(
+        "Aadi X Host",
+        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome back!\n\n"
+        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
+        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\n"
+        f"🏖️ <b>Rank:</b> {html.escape(user_status)}{expiry_info}\n"
+        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(limit_str)}</code>\n\n"
+        f"⚡ <b>What can I do for you?</b>\n"
+        f"› Upload <code>.py</code> / <code>.js</code> scripts or <code>.zip</code> archives\n"
+        f"› Run &amp; manage your bots 24/7\n"
+        f"› Auto-install missing packages",
+        footer="Tap a button below to get started."
     )
     main_reply_markup = create_reply_keyboard_main_menu(user_id)
     try:
         if photo_file_id:
             bot.send_photo(chat_id, photo_file_id, caption=welcome_msg,
-                           reply_markup=main_reply_markup, parse_mode='Markdown')
+                           reply_markup=main_reply_markup, parse_mode='HTML')
         else:
-            bot.send_message(chat_id, welcome_msg, reply_markup=main_reply_markup, parse_mode='Markdown')
+            bot.send_message(chat_id, welcome_msg, reply_markup=main_reply_markup, parse_mode='HTML')
     except Exception as e:
         logger.error(f"Error sending welcome to {user_id}: {e}")
-        try: bot.send_message(chat_id, welcome_msg, reply_markup=main_reply_markup, parse_mode='Markdown')
+        try: bot.send_message(chat_id, welcome_msg, reply_markup=main_reply_markup, parse_mode='HTML')
         except Exception as fe: logger.error(f"Fallback send_message failed: {fe}")
 
 def _logic_updates_channel(message):
@@ -2236,7 +2265,7 @@ def _logic_updates_channel(message):
         "👇 Hit the button to join now!",
         parse_mode='Markdown',
         reply_markup=types.InlineKeyboardMarkup().add(
-            types.InlineKeyboardButton("🚀 Join Updates Channel", url=f'https://t.me/{UPDATES_CHANNEL.replace("@", "")}')
+            _inline_button("🚀 Join Updates Channel", url=f'https://t.me/{UPDATES_CHANNEL.replace("@", "")}')
         )
     )
 
@@ -2269,15 +2298,17 @@ def _logic_upload_file(message):
 def _logic_check_files(message):
     user_id = message.from_user.id
     user_files_list = user_files.get(user_id, [])
-    if not user_files_list:
-        bot.reply_to(message, "📂 *Your Projects*\n\n_You have no projects yet._\n\nUse 📤 *Upload File* to add your first script!", parse_mode='Markdown')
-        return
     markup = types.InlineKeyboardMarkup(row_width=1)
+    if not user_files_list:
+        text = _ui_card("Your Projects", "📂 <b>No projects yet.</b>\n\nUpload your first <code>.py</code>, <code>.js</code> or <code>.zip</code> project to get started.", "Use the Upload File button below.")
+        bot.reply_to(message, text, reply_markup=markup, parse_mode='HTML')
+        return
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
-        markup.add(types.InlineKeyboardButton(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
-    bot.reply_to(message, "📂 *Your projects:*\nTap to manage.", reply_markup=markup, parse_mode='Markdown')
+        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
+    text = _ui_card("Your Projects", f"📁 <b>{len(user_files_list)} project(s)</b>\n\nSelect a project below to manage its status, logs and settings.", "Green = running · Red = stopped.")
+    bot.reply_to(message, text, reply_markup=markup, parse_mode='HTML')
 
 def _logic_bot_speed(message):
     user_id = message.from_user.id
@@ -2294,21 +2325,21 @@ def _logic_bot_speed(message):
             user_level = "⭐ Premium"
         else: user_level = "🆓 Free User"
         rating = "✅ Excellent" if response_time < 300 else ("⚠️ Moderate" if response_time < 800 else "🔴 Slow")
-        speed_msg = (
-            f"⚡ *Bot Speed & Status*\n"
-            f"──────────────────────\n\n"
-            f"🏓 *API Response:* `{response_time} ms` {rating}\n"
-            f"🚦 *Bot Status:* {status}\n"
-            f"🏖️ *Your Rank:* {user_level}\n"
-            f"──────────────────────")
-        bot.edit_message_text(speed_msg, chat_id, wait_msg.message_id, parse_mode='Markdown')
+        speed_msg = _ui_card(
+            "Bot Speed & Status",
+            f"🏓 <b>API Response:</b> <code>{response_time} ms</code> {html.escape(rating)}\n"
+            f"🚦 <b>Bot Status:</b> {html.escape(status)}\n"
+            f"🏖️ <b>Your Rank:</b> {html.escape(user_level)}",
+            "Live response measurement."
+        )
+        bot.edit_message_text(speed_msg, chat_id, wait_msg.message_id, parse_mode='HTML')
     except Exception as e:
         logger.error(f"Error during speed test: {e}")
         bot.edit_message_text("❌ Error during speed test.", chat_id, wait_msg.message_id)
 
 def _logic_contact_owner(message):
     markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton('💬 Chat with Owner', url=f'https://t.me/{YOUR_USERNAME.replace("@", "")}'))
+    markup.add(_inline_button('💬 Chat with Owner', url=f'https://t.me/{YOUR_USERNAME.replace("@", "")}'))
     bot.reply_to(message,
         "📞 *Contact the Owner*\n\n"
         "Have a question, issue, or suggestion?\n"
@@ -2344,22 +2375,20 @@ def _logic_my_info(message):
         if sk.startswith(f"{user_id}_") and is_bot_running(user_id, sk.split('_', 1)[1])
     )
     is_banned = "🚫 Yes" if is_user_banned(user_id) else "✅ No"
-    info_msg = (
-        f"👤 *My Profile*\n"
-        f"──────────────────────\n\n"
-        f"🆔 *User ID:* `{user_id}`\n"
-        f"📛 *Name:* {user_name}\n"
-        f"✳️ *Username:* `@{user_username or 'Not set'}`\n"
-        f"🏖️ *Rank:* {user_status}{expiry_info}\n"
-        f"🚫 *Banned:* {is_banned}\n\n"
-        f"──────────────────────\n"
-        f"📁 *Projects:* `{current_files} / {limit_str}`\n"
-        f"🟢 *Running Scripts:* `{running_count}`\n"
-        f"──────────────────────"
+    info_msg = _ui_card(
+        "My Profile",
+        f"👤 <b>{html.escape(str(user_name or 'User'))}</b>\n"
+        f"🆔 <b>User ID:</b> <code>{user_id}</code>\n"
+        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\n"
+        f"🏖️ <b>Rank:</b> {html.escape(str(user_status))}{expiry_info}\n"
+        f"🚫 <b>Banned:</b> {html.escape(str(is_banned))}\n\n"
+        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(str(limit_str))}</code>\n"
+        f"🟢 <b>Running Scripts:</b> <code>{running_count}</code>",
+        "Your account overview."
     )
     markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data='back_to_main'))
-    bot.reply_to(message, info_msg, reply_markup=markup, parse_mode='Markdown')
+    markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
+    bot.reply_to(message, info_msg, reply_markup=markup, parse_mode='HTML')
 
 def _logic_subscriptions_panel(message):
     if message.from_user.id not in admin_ids:
@@ -2544,7 +2573,7 @@ def _show_user_files_admin(message_or_call, target_user_id):
         is_running = is_bot_running(target_user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
         btn_text = f"{status_icon} {project_name}"
-        markup.add(types.InlineKeyboardButton(btn_text, callback_data=f'umfile_{target_user_id}_{project_name}'))
+        markup.add(_inline_button(btn_text, callback_data=f'umfile_{target_user_id}_{project_name}'))
     bot.send_message(chat_id, f"📂 *Projects for User* `{target_user_id}`:\nTap to manage.", reply_markup=markup, parse_mode='Markdown')
 
 # ============================================================
@@ -2562,8 +2591,8 @@ def process_broadcast_message(message):
         return
     target_count = len(active_users)
     markup = types.InlineKeyboardMarkup()
-    markup.row(types.InlineKeyboardButton("✅ Confirm & Send", callback_data=f"confirm_broadcast_{message.message_id}"),
-               types.InlineKeyboardButton("❌ Cancel", callback_data="cancel_broadcast"))
+    markup.row(_inline_button("✅ Confirm & Send", callback_data=f"confirm_broadcast_{message.message_id}"),
+               _inline_button("❌ Cancel", callback_data="cancel_broadcast"))
     preview_text = broadcast_content[:1000].strip() if broadcast_content else "(Media message)"
     bot.reply_to(message, f"⚠️ *Confirm Broadcast*\n\n```\n{preview_text}\n```\nTo *{target_count}* users. Sure?",
                  reply_markup=markup, parse_mode='Markdown')
@@ -2682,10 +2711,10 @@ def _logic_channel_add(message, override_user_id=None):
     markup = types.InlineKeyboardMarkup(row_width=1)
     if force_join_channels:
         for e in force_join_channels:
-            markup.add(types.InlineKeyboardButton(
+            markup.add(_inline_button(
                 f"🔴 Remove {e['title']}",
                 callback_data=f"remove_force_join_{e['channel']}"))
-    markup.add(types.InlineKeyboardButton("➕ Add Channel", callback_data="set_force_join"))
+    markup.add(_inline_button("➕ Add Channel", callback_data="set_force_join"))
     if force_join_channels:
         ch_list = '\n'.join(f"  {i+1}. *{e['title']}*" for i, e in enumerate(force_join_channels))
         status = (
@@ -2790,16 +2819,17 @@ def setup_command_menu():
             logger.error(f"❌ Failed to set admin command menu for {admin_id}: {e}")
 
 
-@bot.message_handler(func=lambda message: message.text in BUTTON_TEXT_TO_LOGIC)
+@bot.message_handler(func=lambda message: _restore_small_caps(message.text) in BUTTON_TEXT_TO_LOGIC)
 def handle_button_text(message):
+    button_text = _restore_small_caps(message.text)
     if is_user_banned(message.from_user.id):
         bot.reply_to(message, "🚫 You are banned from using this bot.")
         return
     # Allow these buttons without force-join check
     _no_join_check = {"📢 Updates Channel", "📞 Contact Owner", "📢 Channel Add"}
-    if message.text not in _no_join_check and not check_force_join(message):
+    if button_text not in _no_join_check and not check_force_join(message):
         return
-    logic_func = BUTTON_TEXT_TO_LOGIC.get(message.text)
+    logic_func = BUTTON_TEXT_TO_LOGIC.get(button_text)
     if logic_func: logic_func(message)
 
 @bot.message_handler(commands=['updateschannel'])
@@ -3026,10 +3056,10 @@ def _finalize_upload(message, user_id):
         save_pending_script_db(user_id, project_name, pending_script_files[user_id][project_name])
         markup = types.InlineKeyboardMarkup()
         markup.row(
-            types.InlineKeyboardButton("✅ Approve", callback_data=f"approve_file_{user_id}_{project_name}"),
-            types.InlineKeyboardButton("❌ Reject", callback_data=f"reject_file_{user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=f"approve_file_{user_id}_{project_name}"),
+            _inline_button("❌ Reject", callback_data=f"reject_file_{user_id}_{project_name}")
         )
-        markup.row(types.InlineKeyboardButton("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
+        markup.row(_inline_button("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
         if not is_safe:
             try:
                 with open(file_path, 'r', encoding='utf-8', errors='ignore') as _fscan:
@@ -3095,10 +3125,10 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
 
         markup_approval = types.InlineKeyboardMarkup()
         markup_approval.row(
-            types.InlineKeyboardButton("✅ Approve", callback_data=f"approve_zip_{user_id}_{project_name}"),
-            types.InlineKeyboardButton("❌ Reject", callback_data=f"reject_zip_{user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=f"approve_zip_{user_id}_{project_name}"),
+            _inline_button("❌ Reject", callback_data=f"reject_zip_{user_id}_{project_name}")
         )
-        markup_approval.row(types.InlineKeyboardButton("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
+        markup_approval.row(_inline_button("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
 
         if all_found:
             pattern_lines = '\n'.join(f"  ⚠️ `{p}`" for p in all_found[:10])
@@ -3316,7 +3346,7 @@ def check_files_callback(call):
         bot.answer_callback_query(call.id, "⚠️ No projects uploaded.", show_alert=True)
         try:
             markup = types.InlineKeyboardMarkup()
-            markup.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data='back_to_main'))
+            markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
             bot.edit_message_text("📂 *Your projects:*\n\n_(No projects uploaded yet)_", chat_id,
                                   call.message.message_id, reply_markup=markup, parse_mode='Markdown')
         except Exception: pass
@@ -3326,8 +3356,8 @@ def check_files_callback(call):
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
-        markup.add(types.InlineKeyboardButton(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
-    markup.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data='back_to_main'))
+        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
+    markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
     try:
         bot.edit_message_text("📂 *Your projects:*\nTap to manage.", chat_id, call.message.message_id,
                               reply_markup=markup, parse_mode='Markdown')
@@ -3725,7 +3755,7 @@ def my_info_callback(call):
         f"──────────────────────"
     )
     markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data='back_to_main'))
+    markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
     try:
         bot.answer_callback_query(call.id)
         bot.edit_message_text(info_msg, call.message.chat.id, call.message.message_id,
@@ -4146,19 +4176,19 @@ def display_users_list(chat_id, message_id, users_list, page, total_pages, chunk
         approved_count = len(user_files.get(uid, []))
         pending_count = len(pending_script_files.get(uid, {})) + len(pending_zip_files.get(uid, {}))
         running = sum(1 for pn, _, _ in user_files.get(uid, []) if is_bot_running(uid, pn))
-        markup.add(types.InlineKeyboardButton(
+        markup.add(_inline_button(
             f"{s} {uid}  |  📁 {file_count}/5 (⏳{pending_count})  |  🟢 {running}",
             callback_data=f"admin_user_files_{uid}"
         ))
     if total_pages > 1:
         page_buttons = []
         if page > 0:
-            page_buttons.append(types.InlineKeyboardButton("⬅️", callback_data=f"users_page_{page-1}"))
-        page_buttons.append(types.InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"))
+            page_buttons.append(_inline_button("⬅️", callback_data=f"users_page_{page-1}"))
+        page_buttons.append(_inline_button(f"{page+1}/{total_pages}", callback_data="noop"))
         if page < total_pages - 1:
-            page_buttons.append(types.InlineKeyboardButton("➡️", callback_data=f"users_page_{page+1}"))
+            page_buttons.append(_inline_button("➡️", callback_data=f"users_page_{page+1}"))
         markup.row(*page_buttons)
-    markup.row(types.InlineKeyboardButton("🔙 Back to User Mgmt", callback_data='user_management'))
+    markup.row(_inline_button("🔙 Back to User Mgmt", callback_data='user_management'))
     try:
         bot.edit_message_text(msg_text, chat_id, message_id, reply_markup=markup, parse_mode='Markdown')
     except Exception as e: logger.error(f"Error editing users list: {e}")
@@ -4196,11 +4226,11 @@ def _show_user_files_admin_inline(chat_id, message_id, target_user_id):
         for project_name, main_file, file_type in sorted(files_list):
             is_running = is_bot_running(target_user_id, project_name)
             status_icon = "🟢" if is_running else "🔴"
-            markup.add(types.InlineKeyboardButton(
+            markup.add(_inline_button(
                 f"{status_icon} {project_name}",
                 callback_data=f"umfile_{target_user_id}_{project_name}"
             ))
-    markup.row(types.InlineKeyboardButton("🔙 Back to All Users", callback_data='all_users'))
+    markup.row(_inline_button("🔙 Back to All Users", callback_data='all_users'))
     try:
         bot.edit_message_text(text, chat_id, message_id, reply_markup=markup, parse_mode='Markdown')
     except Exception as e:
@@ -4240,7 +4270,7 @@ def _show_pending_files(chat_id, message_id=None):
         if files: users_with_pending.add(uid)
 
     back_markup = types.InlineKeyboardMarkup()
-    back_markup.row(types.InlineKeyboardButton("🔙 Back to Main", callback_data='back_to_main'))
+    back_markup.row(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
 
     if not users_with_pending:
         text = "📋 *Pending Files*\n\n✅ No files awaiting approval."
@@ -4272,11 +4302,11 @@ def _show_pending_files(chat_id, message_id=None):
             )
         )
         danger_icon = "🚨 " if has_danger else "📁 "
-        markup.add(types.InlineKeyboardButton(
+        markup.add(_inline_button(
             f"{danger_icon}User {uid} — {total} file(s)" + (" [DANGER]" if has_danger else ""),
             callback_data=f"pending_user_{uid}"
         ))
-    markup.row(types.InlineKeyboardButton("🔙 Back to Main", callback_data='back_to_main'))
+    markup.row(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
 
     if message_id:
         try: bot.edit_message_text(text, chat_id, message_id, reply_markup=markup, parse_mode='Markdown')
@@ -4290,7 +4320,7 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
     zip_files_dict = dict(pending_zip_files.get(target_user_id, {}))
 
     back_markup = types.InlineKeyboardMarkup()
-    back_markup.row(types.InlineKeyboardButton("🔙 Back to Pending", callback_data='pending_files'))
+    back_markup.row(_inline_button("🔙 Back to Pending", callback_data='pending_files'))
 
     if not script_files and not zip_files_dict:
         try: bot.edit_message_text(f"✅ No pending projects for User `{target_user_id}`.", chat_id, message_id, reply_markup=back_markup, parse_mode='Markdown')
@@ -4328,10 +4358,10 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
 
         text += f"📦 *Project:* `{project_name}`\n📄 *Main File:* `{main_file}` (`{ftype}`)\n{safety_line}\n\n"
         danger_label = "🚨 " if not is_safe else ""
-        markup.add(types.InlineKeyboardButton(f"📦 {danger_label}{project_name}", callback_data='noop'))
+        markup.add(_inline_button(f"📦 {danger_label}{project_name}", callback_data='noop'))
         markup.row(
-            types.InlineKeyboardButton("✅ Approve", callback_data=f"approve_file_{target_user_id}_{project_name}"),
-            types.InlineKeyboardButton("❌ Reject", callback_data=f"reject_file_{target_user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=f"approve_file_{target_user_id}_{project_name}"),
+            _inline_button("❌ Reject", callback_data=f"reject_file_{target_user_id}_{project_name}")
         )
 
     for project_name, zip_entry in zip_files_dict.items():
@@ -4350,14 +4380,14 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
             zip_danger_label = ""
 
         text += f"📦 *Project:* `{project_name}`\n📁 *Archive:* `{file_name_zip}`\n📄 *Main File:* `{main_file or '(auto-detect)'}`\n{zip_safety_line}\n\n"
-        markup.add(types.InlineKeyboardButton(f"📦 {zip_danger_label}{project_name}", callback_data='noop'))
+        markup.add(_inline_button(f"📦 {zip_danger_label}{project_name}", callback_data='noop'))
         markup.row(
-            types.InlineKeyboardButton("✅ Approve", callback_data=f"approve_zip_{target_user_id}_{project_name}"),
-            types.InlineKeyboardButton("❌ Reject", callback_data=f"reject_zip_{target_user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=f"approve_zip_{target_user_id}_{project_name}"),
+            _inline_button("❌ Reject", callback_data=f"reject_zip_{target_user_id}_{project_name}")
         )
 
-    markup.row(types.InlineKeyboardButton(f"💬 Chat with User {target_user_id}", callback_data=f"chat_user_{target_user_id}"))
-    markup.row(types.InlineKeyboardButton("🔙 Back to Pending Users", callback_data='pending_files'))
+    markup.row(_inline_button(f"💬 Chat with User {target_user_id}", callback_data=f"chat_user_{target_user_id}"))
+    markup.row(_inline_button("🔙 Back to Pending Users", callback_data='pending_files'))
 
     try: bot.edit_message_text(text, chat_id, message_id, reply_markup=markup, parse_mode='Markdown')
     except Exception: bot.send_message(chat_id, text, reply_markup=markup, parse_mode='Markdown')
@@ -4658,9 +4688,9 @@ def remove_force_join_callback(call):
     markup = types.InlineKeyboardMarkup(row_width=1)
     if force_join_channels:
         for e in force_join_channels:
-            markup.add(types.InlineKeyboardButton(
+            markup.add(_inline_button(
                 f"🔴 Remove {e['title']}", callback_data=f"remove_force_join_{e['channel']}"))
-    markup.add(types.InlineKeyboardButton("➕ Add Channel", callback_data="set_force_join"))
+    markup.add(_inline_button("➕ Add Channel", callback_data="set_force_join"))
     if force_join_channels:
         ch_list = '\n'.join(f"  {i+1}. *{e['title']}*" for i, e in enumerate(force_join_channels))
         status = (
