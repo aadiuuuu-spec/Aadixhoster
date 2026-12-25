@@ -1,1 +1,58 @@
-# Aadixhoster
+# ˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼
+
+## Identity
+- Owner: @Chocopie_paglu
+- Updates: https://t.me/Aadixbots
+
+## Deployment (provider-independent)
+Set the following environment variables on your hosting provider:
+
+### Required
+- `BOT_TOKEN` — a fresh token from @BotFather. Never reuse a token that was exposed in an old source/archive.
+- `OWNER_ID` — your numeric Telegram user ID.
+- `SUPPORT_GROUP_ID` — the support group's numeric chat ID (usually starts with `-100`) or public `@username`. The bot must be a member/admin and able to call `getChatMember`.
+- `SUPPORT_GROUP_URL` — public group URL or invite link shown to users who have not joined.
+
+### Optional
+- `ADMIN_ID` — optional operational admin ID; defaults to OWNER_ID. Admins cannot approve/reject projects.
+- `YOUR_USERNAME` — owner username, default `@Chocopie_paglu`.
+- `UPDATES_CHANNEL` — updates channel, default `@Aadixbots`.
+- `DATA_DIR` — persistent writable directory on your provider. Mount persistent storage here to retain database and uploaded files across redeploys.
+- `PORT` — supplied automatically by many PaaS providers.
+
+## Deploy
+- Use Python **3.12** (recommended) or another Python version supported by all listed packages.
+- Install dependencies: `python -m pip install --upgrade pip` then `python -m pip install -r requirements.txt`.
+- Start command: `python hostbotcode.py`.
+- The `requirements.txt` contains the bot's own Python runtime dependencies: `pyTelegramBotAPI`, `Flask`, `psutil`, and `requests`. The remaining imports are from Python's standard library.
+- If your hosting panel has separate build and start commands, use `python -m pip install -r requirements.txt` as the build/install command and `python hostbotcode.py` as the start command.
+- Run exactly one polling instance. Multiple replicas using the same bot token will conflict.
+- Uploaded Python projects install their own `requirements.txt` into a project-local `.venv`; this keeps their Python packages separate from the host bot and from other projects. The project is launched with that virtualenv's interpreter.
+- The installer upgrades pip/setuptools/wheel inside the project virtualenv, prefers binary wheels, and has a targeted PyOpenSSL retry for legacy build hooks that fail with `No module named OpenSSL`.
+- Missing Python modules detected during the startup check are installed into that same project's virtualenv (not the host bot's global Python).
+- Uploaded projects may have their own `requirements.txt` or Node packages; those are separate project dependencies, not dependencies of this hosting bot. Node.js/npm must be available on the host for uploaded JavaScript projects and npm installs.
+- A project virtualenv isolates Python packages only. It is NOT a security sandbox: uploaded code can still access the host OS permissions, filesystem, and network. Do not expose public arbitrary-code execution on a shared bot host; use isolated container/VM workers with resource and network restrictions before enabling public hosting.
+
+## Implemented in this update
+- Support-group membership is checked before uploads and on project start/restart. The check uses Telegram membership status; pressing the verification button alone does not grant access.
+- Non-owner accounts are limited to **5 projects total**, counting approved projects and pending submissions. Custom limits cannot raise this cap.
+- Owner's user list displays per-user total project count, pending count and running count.
+- Project approval/rejection buttons are owner-only.
+- `DATA_DIR` makes persistent storage configurable across hosting providers.
+- Bot token and owner ID no longer have hardcoded fallback credentials.
+
+## Important remaining limitations — do not treat as production-secure multi-tenant hosting
+- This version does **not yet implement the complete independent two-stage approval workflow** (separate user-access approval and per-project approval). Current project approval handlers can install/start a project after project approval.
+- Uploaded Python/JavaScript code is launched as a child process in the same service environment. It is not sandboxed. Public arbitrary code execution can expose service credentials, files, network access and resources. Use separate isolated containers/VMs and a worker control plane before opening execution to the public.
+- Membership is checked at upload/start/restart time; already-running projects are not automatically stopped if a user later leaves the support group.
+- The user list shows registered users and project counts; a separate pending/approved/rejected user-access queue is not yet implemented.
+
+Do not deploy as an unrestricted public execution service until the remaining isolation and approval work is completed.
+
+
+## Uploaded project dependency troubleshooting
+- Uploaded projects install their own `requirements.txt` inside a persistent project-local `.venv`; this is separate from this host bot's `requirements.txt` and global Python packages.
+- The installer prefers wheels and handles the specific legacy `No module named OpenSSL` build-hook failure with a PyOpenSSL bootstrap inside the project venv, then retries without build isolation.
+- Missing imports detected at startup are installed into the same project venv. Failed installs preserve diagnostic output for the owner.
+- If a dependency is pinned to a release that does not support the server's Python version, update that dependency in the uploaded project's own `requirements.txt`; no generic installer can make an incompatible package compatible.
+- `Active Accounts: 0` is separate from pip installation: it means the hosted bot has no logged-in sessions in its own session store yet.
