@@ -2456,18 +2456,17 @@ def process_zip_file(file_content, file_name_zip, user_id, user_folder, message,
     temp_dir = None
     try:
         temp_dir = tempfile.mkdtemp(prefix=f"user_{user_id}_zip_run_")
-        zip_path = os.path.join(temp_dir, file_name_zip)
-        with open(zip_path, 'wb') as f: f.write(file_content)
+        # Never use the Telegram-supplied filename as a filesystem path.
+        zip_path = os.path.join(temp_dir, "upload.zip")
+        with open(zip_path, 'wb') as f:
+            f.write(file_content)
 
-        # Safe extraction
+        # Validate paths, entry types, file counts and expanded sizes before extraction.
+        from archive_safety import safe_extract_zip
         with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-            for member in zip_ref.infolist():
-                member_path = os.path.abspath(os.path.join(temp_dir, member.filename))
-                if not member_path.startswith(os.path.abspath(temp_dir)):
-                    raise zipfile.BadZipFile(f"Unsafe path: {member.filename}")
-            zip_ref.extractall(temp_dir)
+            safe_extract_zip(zip_ref, temp_dir)
 
-        extracted_items = [f for f in os.listdir(temp_dir) if f != file_name_zip]
+        extracted_items = [f for f in os.listdir(temp_dir) if f != "upload.zip"]
         py_files = [f for f in extracted_items if f.endswith('.py')]
         js_files = [f for f in extracted_items if f.endswith('.js')]
         req_file = 'requirements.txt' if 'requirements.txt' in extracted_items else None
