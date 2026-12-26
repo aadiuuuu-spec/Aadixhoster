@@ -2711,7 +2711,7 @@ def _logic_help(message):
         "──────────────────────\n"
         "Owner wallet: `/walletcredit USER_ID AMOUNT` · `/walletdebit USER_ID AMOUNT`\n"
         "──────────────────────\n"
-        "Owner tools: `/tickets`, `/coupon_create`, `/schedule`, `/schedule_list`, `/webhook_add`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`\n\n"
+        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/webhook_add`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`\n\n"
         "──────────────────────\n"
         "📁 *Supported Formats*\n\n"
         "🐍 `.py` — Python scripts\n"
