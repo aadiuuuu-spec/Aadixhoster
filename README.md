@@ -73,5 +73,5 @@ The optional command tools are registered at startup without replacing the exist
 - `/wallet` — view wallet credit balance; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
 - `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` — submit a manual payment for owner verification. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
 
-Add-on data is stored separately in `DATA_DIR/aadixhost_addons.sqlite3`; existing hosting tables and project data are not replaced. These commands are additive and do not change the current menu layout.
+Add-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
 
