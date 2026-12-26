@@ -70,8 +70,8 @@ The optional command tools are registered at startup without replacing the exist
 - `/statsx` — extended user, project, ticket and scheduler counts.
 - `/backupx` — send an SQLite backup of the main bot database to the owner.
 - `/referral` — create a referral link; a new referred user rewards the referrer with 7 subscription days.
-- `/wallet` — view wallet credit balance; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
-- `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` — submit a manual payment for owner verification. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
+- `/wallet`, `/wallethistory` — view wallet balance and transactions; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
+- `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` and `/paymentstatus` — submit a manual payment reference and check its status. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
 
 Add-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
 
