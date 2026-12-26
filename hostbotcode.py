@@ -103,7 +103,7 @@ YOUR_USERNAME = os.environ.get('YOUR_USERNAME', '@Chocopie_paglu')
 UPDATES_CHANNEL = os.environ.get('UPDATES_CHANNEL', '@Aadixbots')
 SUPPORT_GROUP_ID = os.environ.get('SUPPORT_GROUP_ID', '-1004445995145').strip()
 SUPPORT_GROUP_URL = os.environ.get('SUPPORT_GROUP_URL', 'https://t.me/Aadixbots').strip()
-START_IMAGE_URL = 'https://raw.githubusercontent.com/aadiuuuu-spec/Aadi-Hosting-/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg'
+START_IMAGE_URL = 'https://raw.githubusercontent.com/aadiuuuu-spec/Aadixhoster/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg'
 
 # Portable persistent storage: set DATA_DIR to a mounted persistent directory
 # on any provider; otherwise data is stored beside this script.
@@ -2604,11 +2604,7 @@ def _logic_send_welcome(message):
             _referral_processor(message)
     except Exception:
         logger.exception("Referral start processing failed")
-    if user_id != OWNER_ID and get_user_access_status(user_id) != "approved":
-        try:
-            bot.send_message(chat_id, "🔐 Your account is awaiting owner approval. You can submit projects, but they cannot run until your account and each project are approved.")
-        except Exception:
-            pass
+    access_status = "Approved" if user_id == OWNER_ID or get_user_access_status(user_id) == "approved" else "Pending owner review"
     # Re-register users who exist in DB (have files) but not in active_users in memory
     # This happens when the bot is restarted without persistent state in memory
     if user_id not in active_users:
@@ -2663,16 +2659,17 @@ def _logic_send_welcome(message):
 
     welcome_msg = _ui_card(
         "Aadi X Host",
-        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome back!\n\n"
-        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
-        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\n"
-        f"🏖️ <b>Rank:</b> {html.escape(user_status)}{expiry_info}\n"
-        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(limit_str)}</code>\n\n"
-        f"⚡ <b>What can I do for you?</b>\n"
-        f"› Upload <code>.py</code> / <code>.js</code> scripts or <code>.zip</code> archives\n"
-        f"› Run &amp; manage your bots 24/7\n"
-        f"› Auto-install missing packages",
-        footer="Tap a button below to get started."
+        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome to Aadi X Host!\\n\\n"
+        f"🆔 <b>ID:</b> <code>{user_id}</code>\\n"
+        f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\\n"
+        f"🏷️ <b>Account:</b> {html.escape(user_status)}{expiry_info}\\n"
+        f"🔐 <b>Access:</b> {html.escape(access_status)}\\n"
+        f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(limit_str)}</code>\\n\\n"
+        f"⚡ <b>Hosting at a glance</b>\\n"
+        f"› Upload Python, Node.js or ZIP projects\\n"
+        f"› Start, stop, restart and view project logs\\n"
+        f"› Install project dependencies automatically",
+        footer="Choose an option from the menu below."
     )
     main_reply_markup = create_reply_keyboard_main_menu(user_id)
     try:
@@ -3105,14 +3102,8 @@ def execute_broadcast(broadcast_text, photo_id, video_id, caption, admin_chat_id
 # ============================================================
 @bot.message_handler(commands=['start'])
 def command_send_welcome(message):
-    # Referral reward handler runs before the welcome flow registers the user,
-    # so existing users cannot claim a reward by reopening a referral URL.
-    try:
-        referral_handler = ADDON_HANDLERS.get("process_referral_start")
-        if referral_handler:
-            referral_handler(message)
-    except Exception:
-        logger.exception("Referral start handler failed")
+    # _logic_send_welcome processes referral data before registering a new user.
+    # Keep this entry point thin so referral payloads are never processed twice.
     _logic_send_welcome(message)
 
 @bot.message_handler(commands=['help'])
