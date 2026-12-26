@@ -2897,6 +2897,71 @@ def command_useraccess(message):
     lines.extend(["• " + str(name) + " — " + str(state) for name, state in projects] or ["• No project records"])
     bot.reply_to(message, "\n".join(lines))
 
+@bot.message_handler(commands=['projectqueue'])
+def command_projectqueue(message):
+    if not _approval_owner_only(message): return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute("""SELECT p.user_id,p.project_name,p.status
+                FROM project_access_approvals p
+                WHERE p.status='pending' ORDER BY p.created_at ASC LIMIT 50""").fetchall()
+        finally: conn.close()
+    if not rows:
+        bot.reply_to(message, "✅ No pending project approvals.")
+        return
+    lines = ["📦 Pending project approvals"]
+    for uid, name, status in rows:
+        user_status = get_user_access_status(uid)
+        lines.append("• User " + str(uid) + " / " + str(name) + " — " + user_status)
+        lines.append("  Approve: /projectapprove " + str(uid) + " " + str(name))
+        lines.append("  Reject: /projectreject " + str(uid) + " " + str(name) + " [reason]")
+    bot.reply_to(message, "\n".join(lines))
+
+@bot.message_handler(commands=['projectapprove'])
+def command_projectapprove(message):
+    if not _approval_owner_only(message): return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit():
+        bot.reply_to(message, "Usage: /projectapprove USER_ID PROJECT_NAME")
+        return
+    uid, name = int(parts[1]), parts[2]
+    if get_user_access_status(uid) != "approved":
+        bot.reply_to(message, "Approve the user account first with /userapprove USER_ID.")
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            exists = conn.execute("SELECT 1 FROM user_files WHERE user_id=? AND project_name=?",
+                                  (uid, name)).fetchone()
+        finally: conn.close()
+    if not exists:
+        bot.reply_to(message, "Saved project not found. For new uploads, use the pending-file approval buttons.")
+        return
+    set_project_access_status(uid, name, "approved", "Approved by owner", message.from_user.id)
+    try: bot.send_message(uid, "✅ Project " + name + " has been approved. You can start it now.")
+    except Exception: pass
+    bot.reply_to(message, "✅ Project " + name + " approved for user " + str(uid) + ".")
+
+@bot.message_handler(commands=['projectreject'])
+def command_projectreject(message):
+    if not _approval_owner_only(message): return
+    parts = (message.text or "").split(maxsplit=3)
+    if len(parts) < 3 or not parts[1].isdigit():
+        bot.reply_to(message, "Usage: /projectreject USER_ID PROJECT_NAME [reason]")
+        return
+    uid, name = int(parts[1]), parts[2]
+    reason = parts[3] if len(parts) > 3 else "Rejected by owner"
+    set_project_access_status(uid, name, "rejected", reason, message.from_user.id)
+    key = str(uid) + "_" + name
+    proc = bot_scripts.pop(key, None)
+    if proc:
+        try: kill_process_tree(proc)
+        except Exception: logger.exception("Could not stop rejected project %s", key)
+    try: bot.send_message(uid, "❌ Project " + name + " was rejected. Reason: " + reason[:250])
+    except Exception: pass
+    bot.reply_to(message, "❌ Project " + name + " rejected and any tracked process was stopped.")
+
 @bot.message_handler(commands=['help'])
 def command_help(message): _logic_help(message)
 
