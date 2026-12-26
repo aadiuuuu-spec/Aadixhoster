@@ -686,19 +686,19 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     # Read-only project security scanner. It never executes uploaded code.
     SECURITY_PATTERNS = [
-        (re.compile(r"subprocess\\s*\\.\\s*(?:Popen|run|call)\\s*\\([^\\n]*shell\\s*=\\s*True", re.I),
+        (re.compile(r"subprocess\s*\.\s*(?:Popen|run|call)\s*\([^\n]*shell\s*=\s*True", re.I),
          "Shell execution with shell=True"),
-        (re.compile(r"marshal\\.loads\\s*\\(", re.I), "Marshalled bytecode loader"),
-        (re.compile(r"(?:base64\\.b64decode|zlib\\.decompress)\\s*\\([^\\n]*\\)\\s*;?\\s*(?:exec|eval)\\s*\\(", re.I),
+        (re.compile(r"marshal\.loads\s*\(", re.I), "Marshalled bytecode loader"),
+        (re.compile(r"(?:base64\.b64decode|zlib\.decompress)\s*\([^\n]*\)\s*;?\s*(?:exec|eval)\s*\(", re.I),
          "Decoded/compressed content passed to dynamic execution"),
-        (re.compile(r"os\\.walk\\s*\\(\\s*['\"]/(?:root|etc|home|proc|sys)", re.I),
+        (re.compile(r"os\.walk\s*\(\s*['\"]/(?:root|etc|home|proc|sys)", re.I),
          "Sensitive system directory traversal"),
-        (re.compile(r"requests\\.(?:post|put)\\s*\\([^\\n]*(?:/etc/|/root/|/proc/)", re.I),
+        (re.compile(r"requests\.(?:post|put)\s*\([^\n]*(?:/etc/|/root/|/proc/)", re.I),
          "Possible system-file exfiltration"),
-        (re.compile(r"multiprocessing\\.Pool\\s*\\(\\s*(?:None|[2-9]\\d{2,})", re.I),
+        (re.compile(r"multiprocessing\.Pool\s*\(\s*(?:None|[2-9]\d{2,})", re.I),
          "Unusually large process pool"),
     ]
-    TOKEN_PATTERN = re.compile(r"\\b\\d{6,12}:[A-Za-z0-9_-]{25,}\\b")
+    TOKEN_PATTERN = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{25,}\b")
 
     def scan_project_tree(project_path):
         findings = []
@@ -761,7 +761,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if not upload_dir:
             bot.reply_to(message, "Project scanner is not configured.")
             return
-        if not project_name or project_name in {".", ".."} or os.path.basename(project_name) != project_name or "/" in project_name or "\\\\" in project_name:
+        if not project_name or project_name in {".", ".."} or os.path.basename(project_name) != project_name or "/" in project_name or "\\" in project_name:
             bot.reply_to(message, "Invalid project name.")
             return
         if message.from_user.id != owner_id and uid != message.from_user.id:
@@ -786,7 +786,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if len(findings) > 12:
             lines.append("…and %s more finding(s)." % (len(findings) - 12))
         lines.append("Note: static scanning can miss threats and can flag legitimate code; it is not a sandbox or safety guarantee.")
-        bot.reply_to(message, "\\n".join(lines)[:3900])
+        bot.reply_to(message, "\n".join(lines)[:3900])
 
     # GitHub repository tools use environment-only credentials. Tokens are never
     # accepted in chat or persisted to the database.
@@ -897,7 +897,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             for item in entries[:30]:
                 kind = "DIR" if item.get("type") == "dir" else "FILE"
                 lines.append("%s · %s" % (kind, item.get("path", item.get("name", "?"))))
-            bot.reply_to(message, "\\n".join(lines) or "Directory is empty.")
+            bot.reply_to(message, "\n".join(lines) or "Directory is empty.")
         except Exception as exc:
             bot.reply_to(message, "GitHub browse failed: %s" % str(exc)[:180])
 
