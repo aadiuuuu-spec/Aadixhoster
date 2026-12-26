@@ -821,7 +821,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 return
             raw = base64.b64decode(item.get("content", ""))
             if not raw and item.get("download_url"):
-                download = requests.get(item["download_url"], timeout=(5, 25))
+                download = requests.get(item["download_url"], headers=github_headers(), timeout=(5, 25), allow_redirects=True)
                 download.raise_for_status()
                 raw = download.content
             if len(raw) > 15 * 1024 * 1024:
