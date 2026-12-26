@@ -56,6 +56,8 @@ def safe_extract_zip(archive, destination):
             raise zipfile.BadZipFile("Archive contains a special file.")
         if is_dir and kind == stat.S_IFREG:
             raise zipfile.BadZipFile("Archive has inconsistent directory metadata.")
+        if not is_dir and kind == stat.S_IFDIR:
+            raise zipfile.BadZipFile("Archive has inconsistent file metadata.")
         if not is_dir and info.file_size > MAX_FILE_UNCOMPRESSED:
             raise zipfile.BadZipFile("An archive file exceeds the size limit.")
 
@@ -110,7 +112,7 @@ def safe_extract_zip(archive, destination):
                     pass
             raise
 
-    return [entry for entry in os.listdir(root)]
+    return None
 
 
 def flatten_single_root_directory(destination, excluded=("upload.zip",)):
