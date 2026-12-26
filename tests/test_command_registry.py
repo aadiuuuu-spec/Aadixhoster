@@ -107,4 +107,9 @@ class CommandRegistryTests(unittest.TestCase):
                     mapping = {key.value for key in node.value.keys if isinstance(key, ast.Constant)}
         labels = set().union(*layouts.values())
         assert labels <= mapping, f"Reply buttons without handlers: {sorted(labels - mapping)}"
+    
+    def test_ui_messages_do_not_render_literal_newline_escape_sequences(self):
+        for filename in SOURCES:
+            source = (ROOT / filename).read_text(encoding="utf-8")
+            assert r"\\n" not in source, f"{filename} contains a literal \\n sequence"
 
