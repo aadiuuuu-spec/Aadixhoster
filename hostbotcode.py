@@ -256,6 +256,23 @@ def init_db():
                      (user_id INTEGER, project_name TEXT, zip_path TEXT, file_name_zip TEXT,
                       main_file TEXT, patterns TEXT, queued_at TEXT,
                       PRIMARY KEY (user_id, project_name))''')
+        c.execute('''CREATE TABLE IF NOT EXISTS user_access_approvals
+                     (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending',
+                      reason TEXT, created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by INTEGER)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS project_access_approvals
+                     (user_id INTEGER NOT NULL, project_name TEXT NOT NULL,
+                      status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
+                      created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by INTEGER,
+                      PRIMARY KEY (user_id, project_name))''')
+        # Existing accounts and projects must be explicitly reviewed once.
+        _approval_now = datetime.now().isoformat()
+        c.execute("""INSERT OR IGNORE INTO user_access_approvals
+                     (user_id,status,created_at) SELECT user_id,'pending',? FROM active_users""",
+                  (_approval_now,))
+        c.execute("""INSERT OR IGNORE INTO project_access_approvals
+                     (user_id,project_name,status,created_at)
+                     SELECT user_id,project_name,'pending',? FROM user_files""",
+                  (_approval_now,))
         c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (OWNER_ID,))
         if ADMIN_ID != OWNER_ID:
             c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (ADMIN_ID,))
@@ -1467,9 +1484,82 @@ def add_active_user(user_id):
             join_date = datetime.now().isoformat()
             c.execute('INSERT OR REPLACE INTO active_users (user_id, join_date, last_seen) VALUES (?, ?, ?)',
                       (user_id, join_date, join_date))
+            c.execute("""INSERT OR IGNORE INTO user_access_approvals
+                         (user_id,status,created_at) VALUES (?,'pending',?)""",
+                      (user_id, join_date))
             conn.commit()
         except Exception as e: logger.error(f"❌ Error adding active user {user_id}: {e}")
         finally: conn.close()
+
+def get_user_access_status(user_id):
+    """Unknown accounts are pending by default; the owner is trusted."""
+    if int(user_id) == OWNER_ID:
+        return "approved"
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            row = conn.execute("SELECT status FROM user_access_approvals WHERE user_id=?",
+                               (int(user_id),)).fetchone()
+            return row[0] if row else "pending"
+        finally:
+            conn.close()
+
+def set_user_access_status(user_id, status, reason="", reviewed_by=None):
+    if status not in ("pending", "approved", "rejected"):
+        raise ValueError("Invalid user access status")
+    stamp = datetime.now().isoformat()
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            conn.execute("""INSERT INTO user_access_approvals
+                (user_id,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET status=excluded.status,
+                reason=excluded.reason,reviewed_at=excluded.reviewed_at,reviewed_by=excluded.reviewed_by""",
+                (int(user_id), status, (reason or "")[:300], stamp, stamp, reviewed_by))
+            conn.commit()
+        finally:
+            conn.close()
+
+def get_project_access_status(user_id, project_name):
+    if int(user_id) == OWNER_ID:
+        return "approved"
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            row = conn.execute("""SELECT status FROM project_access_approvals
+                                  WHERE user_id=? AND project_name=?""",
+                               (int(user_id), str(project_name))).fetchone()
+            return row[0] if row else "pending"
+        finally:
+            conn.close()
+
+def set_project_access_status(user_id, project_name, status, reason="", reviewed_by=None):
+    if status not in ("pending", "approved", "rejected"):
+        raise ValueError("Invalid project access status")
+    stamp = datetime.now().isoformat()
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            conn.execute("""INSERT INTO project_access_approvals
+                (user_id,project_name,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(user_id,project_name) DO UPDATE SET status=excluded.status,
+                reason=excluded.reason,reviewed_at=excluded.reviewed_at,reviewed_by=excluded.reviewed_by""",
+                (int(user_id), str(project_name), status, (reason or "")[:300],
+                 stamp, stamp, reviewed_by))
+            conn.commit()
+        finally:
+            conn.close()
+
+def execution_approval_error(user_id, project_name):
+    user_status = get_user_access_status(user_id)
+    if user_status != "approved":
+        return "⏳ Your account is %s. Ask the owner to review your access." % user_status
+    project_status = get_project_access_status(user_id, project_name)
+    if project_status != "approved":
+        return "⏳ This project is %s. It needs separate owner approval." % project_status
+    return None
 
 def save_subscription(user_id, expiry):
     with DB_LOCK:
@@ -1593,6 +1683,13 @@ def save_pending_script_db(user_id, project_name, entry):
     with DB_LOCK:
         conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
         try:
+            conn.execute("""INSERT INTO project_access_approvals
+                (user_id,project_name,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,'pending','New upload awaiting owner review',?,NULL,NULL)
+                ON CONFLICT(user_id,project_name) DO UPDATE SET status='pending',
+                reason='New upload awaiting owner review',created_at=excluded.created_at,
+                reviewed_at=NULL,reviewed_by=NULL""",
+                (user_id, project_name, datetime.now().isoformat()))
             conn.execute(
                 '''INSERT OR REPLACE INTO pending_scripts
                    (user_id, project_name, file_path, file_type, is_safe, security_msg, chat_id, main_file, queued_at)
@@ -1638,6 +1735,13 @@ def save_pending_zip_db(user_id, project_name, entry):
     with DB_LOCK:
         conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
         try:
+            conn.execute("""INSERT INTO project_access_approvals
+                (user_id,project_name,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,'pending','New ZIP upload awaiting owner review',?,NULL,NULL)
+                ON CONFLICT(user_id,project_name) DO UPDATE SET status='pending',
+                reason='New ZIP upload awaiting owner review',created_at=excluded.created_at,
+                reviewed_at=NULL,reviewed_by=NULL""",
+                (user_id, project_name, datetime.now().isoformat()))
             conn.execute(
                 '''INSERT OR REPLACE INTO pending_zips
                    (user_id, project_name, zip_path, file_name_zip, main_file, patterns, queued_at)
@@ -1841,6 +1945,10 @@ def run_script(script_path, script_owner_id, user_folder, project_name, message_
     if attempt > max_attempts:
         bot.reply_to(message_obj_for_reply, f"❌ Failed to run project `{project_name}` after {max_attempts} attempts.", parse_mode='Markdown')
         return
+    approval_error = execution_approval_error(script_owner_id, project_name)
+    if approval_error:
+        bot.reply_to(message_obj_for_reply, approval_error)
+        return
     script_key = f"{script_owner_id}_{project_name}"
     logger.info(f"Attempt {attempt} to run: {script_path} (Key: {script_key})")
     try:
@@ -1939,6 +2047,10 @@ def run_js_script(script_path, script_owner_id, user_folder, project_name, messa
     max_attempts = 2
     if attempt > max_attempts:
         bot.reply_to(message_obj_for_reply, f"❌ Failed to run `{project_name}` after {max_attempts} attempts.", parse_mode='Markdown')
+        return
+    approval_error = execution_approval_error(script_owner_id, project_name)
+    if approval_error:
+        bot.reply_to(message_obj_for_reply, approval_error)
         return
     script_key = f"{script_owner_id}_{project_name}"
     logger.info(f"Attempt {attempt} to run JS: {script_path} (Key: {script_key})")
@@ -3548,6 +3660,10 @@ def start_bot_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Permission denied.", show_alert=True); return
         if script_owner_id != OWNER_ID and (not SUPPORT_GROUP_ID or not is_user_in_channel(script_owner_id, SUPPORT_GROUP_ID)):
             bot.answer_callback_query(call.id, "The project owner must remain in the mandatory support group.", show_alert=True); return
+        approval_error = execution_approval_error(script_owner_id, project_name)
+        if approval_error:
+            bot.answer_callback_query(call.id, approval_error, show_alert=True)
+            return
         user_files_list = user_files.get(script_owner_id, [])
         file_info = next((f for f in user_files_list if f[0] == project_name), None)
         if not file_info:
@@ -3653,6 +3769,10 @@ def restart_bot_callback(call):
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
             bot.answer_callback_query(call.id, "⚠️ Permission denied.", show_alert=True); return
+        approval_error = execution_approval_error(script_owner_id, project_name)
+        if approval_error:
+            bot.answer_callback_query(call.id, approval_error, show_alert=True)
+            return
         user_files_list = user_files.get(script_owner_id, [])
         file_info = next((f for f in user_files_list if f[0] == project_name), None)
         if not file_info:
@@ -4591,6 +4711,9 @@ def process_approve_file(call):
     project_name = data_parts[3]
     if user_id not in pending_script_files or project_name not in pending_script_files[user_id]:
         bot.answer_callback_query(call.id, "❌ Pending entry not found.", show_alert=True); return
+    if get_user_access_status(user_id) != "approved":
+        bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
+        return
     entry = pending_script_files[user_id][project_name]
     file_path = entry['path']
     file_type = entry['type']
@@ -4599,6 +4722,8 @@ def process_approve_file(call):
     if not os.path.exists(file_path):
         bot.answer_callback_query(call.id, "❌ File not found.", show_alert=True); return
     try:
+        set_project_access_status(user_id, project_name, "approved",
+                                  "Owner approved project upload", OWNER_ID)
         if file_type == 'js': handle_js_file(file_path, user_id, project_folder, main_file, call.message, project_name)
         elif file_type == 'py': handle_py_file(file_path, user_id, project_folder, main_file, call.message, project_name)
         # Clean up from pending
@@ -4625,6 +4750,8 @@ def process_reject_file(call):
         bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
     user_id = int(data_parts[2])
     project_name = data_parts[3]
+    set_project_access_status(user_id, project_name, "rejected",
+                              "Rejected by owner", OWNER_ID)
     if user_id in pending_script_files and project_name in pending_script_files[user_id]:
         entry = pending_script_files[user_id][project_name]
         file_path = entry.get('path', '')
@@ -4651,7 +4778,12 @@ def process_approve_zip(call):
         bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
     user_id = int(data_parts[2])
     project_name = data_parts[3]
+    if get_user_access_status(user_id) != "approved":
+        bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
+        return
     if user_id in pending_zip_files and project_name in pending_zip_files[user_id]:
+        set_project_access_status(user_id, project_name, "approved",
+                                  "Owner approved ZIP project", OWNER_ID)
         zip_entry = pending_zip_files[user_id][project_name]
         file_content = zip_entry['content'] if isinstance(zip_entry, dict) else zip_entry
         file_name_zip = zip_entry.get('file_name_zip', f"{project_name}.zip") if isinstance(zip_entry, dict) else f"{project_name}.zip"
@@ -4680,6 +4812,8 @@ def process_reject_zip(call):
         bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
     user_id = int(data_parts[2])
     project_name = data_parts[3]
+    set_project_access_status(user_id, project_name, "rejected",
+                              "Rejected by owner", OWNER_ID)
     if user_id in pending_zip_files and project_name in pending_zip_files[user_id]:
         del pending_zip_files[user_id][project_name]
         if not pending_zip_files[user_id]: del pending_zip_files[user_id]
