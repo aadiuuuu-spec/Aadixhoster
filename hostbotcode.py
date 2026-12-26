@@ -4755,6 +4755,7 @@ atexit.register(cleanup)
 # --- Main Execution ---
 # ============================================================
 if __name__ == '__main__':
+    from hostpy_addons import register_addons
     def startup():
         """Initialize DB and load persisted data. Called once at startup."""
         init_db()
@@ -4766,6 +4767,7 @@ if __name__ == '__main__':
                 f"📊 Data Dir: {IROTECH_DIR}\n🔑 Owner ID: {OWNER_ID}\n"
                 f"🛡️ Admins: {len(admin_ids)} | 🚫 Banned: {len(banned_users)}\n" + "="*50)
     startup()
+    register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger)
     keep_alive()
     setup_command_menu()
     logger.info("🚀 Starting polling...")
