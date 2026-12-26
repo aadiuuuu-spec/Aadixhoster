@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Advanced, additive AadiXHost controls: Cloudflare tunnels, plans, analytics and settings."""
 import os
+import atexit
 import re
 import io
 import csv
@@ -10,13 +11,14 @@ import shutil
 import sqlite3
 import threading
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import psutil
 
 
 def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
-                      active_user_ids, subscription_cache, logger):
+                      active_user_ids, subscription_cache, logger, owner_guard=None):
     db_lock = threading.RLock()
     tunnel_lock = threading.RLock()
     tunnels = {}
@@ -55,8 +57,17 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         "project_rejected": "Your project {project} was not approved. Reason: {reason}",
     }
 
+    @contextmanager
     def connect():
-        return sqlite3.connect(database_path, timeout=25)
+        db = sqlite3.connect(database_path, timeout=25)
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def init_schema():
         with db_lock, connect() as db:
@@ -99,6 +110,8 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             logger.exception("Advanced audit write failed")
 
     def owner(message):
+        if owner_guard is not None:
+            return owner_guard(message)
         if message.from_user.id != owner_id:
             bot.reply_to(message, "Owner only.")
             return False
@@ -116,6 +129,15 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             row = db.execute("SELECT plan,expires_at FROM host_plan_assignments WHERE user_id=?",
                              (int(user_id),)).fetchone()
         if not row:
+            # Preserve existing paid subscriptions created before the plan catalogue.
+            with db_lock, connect() as db:
+                legacy = db.execute("SELECT expiry FROM subscriptions WHERE user_id=?", (int(user_id),)).fetchone()
+            if legacy and legacy[0]:
+                try:
+                    if datetime.fromisoformat(legacy[0]) > datetime.now():
+                        return "basic"
+                except Exception:
+                    pass
             return "free"
         plan, expiry = row
         if plan == "lifetime":
@@ -559,7 +581,6 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             payments = db.execute("SELECT COUNT(*) FROM payment_requests WHERE status='pending'").fetchone()[0]
             tickets = db.execute("SELECT COUNT(*) FROM tickets WHERE status='open'").fetchone()[0]
             new_users = db.execute("SELECT COUNT(*) FROM active_users WHERE join_date>=?", (since,)).fetchone()[0]
-            new_projects = db.execute("SELECT COUNT(*) FROM user_files WHERE rowid IN (SELECT rowid FROM user_files) ").fetchone()[0]
             top = db.execute("SELECT user_id,COUNT(*) AS n FROM user_files GROUP BY user_id ORDER BY n DESC LIMIT 5").fetchall()
             plan_rows = db.execute("SELECT plan,COUNT(*) FROM host_plan_assignments GROUP BY plan").fetchall()
         running = sum(1 for info in bot_scripts.values()
@@ -641,5 +662,13 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         else:
             bot.reply_to(message, panel(owner_id, "Janitor dry run", body) + "\nRun cleanup: /janitorx run")
 
+    def stop_all_tunnels():
+        for key in list(tunnels):
+            try:
+                stop_tunnel_record(key)
+            except Exception:
+                logger.exception("Tunnel shutdown cleanup failed")
+
+    atexit.register(stop_all_tunnels)
     logger.info("AadiXHost advanced tools registered: Cloudflare tunnels, plans, analytics, feature flags, themes, templates, monitor, exports, janitor")
-    return {"active_plan": active_plan, "feature_enabled": flag_enabled, "stop_all_tunnels": lambda: [stop_tunnel_record(k) for k in list(tunnels)]}
+    return {"active_plan": active_plan, "feature_enabled": flag_enabled, "stop_all_tunnels": stop_all_tunnels}
