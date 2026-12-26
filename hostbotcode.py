@@ -2723,7 +2723,7 @@ def _logic_help(message):
         "──────────────────────\n"
         "Owner wallet: `/walletcredit USER_ID AMOUNT` · `/walletdebit USER_ID AMOUNT`\n"
         "──────────────────────\n"
-        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`, `/admin2fa CODE`, `/admin2fa_logout`, `/admin2fa_status, `/plansx`, `/plan_set`, `/plan_extend`, `/plan_clear`, `/plan_status`, `/analyticsx`, `/monitorx`, `/featuresx`, `/feature_set`, `/theme_set`, `/template_list`, `/template_set`, `/exportx`, `/janitorx`, `/tunnels`"\n\n"
+        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`, `/admin2fa CODE`, `/admin2fa_logout`, `/admin2fa_status`, `/plansx`, `/plan_set`, `/plan_extend`, `/plan_clear`, `/plan_status`, `/analyticsx`, `/monitorx`, `/featuresx`, `/feature_set`, `/theme_set`, `/template_list`, `/template_set`, `/exportx`, `/janitorx`, `/tunnels`"\n\n"
         "──────────────────────\n"
         "📁 *Supported Formats*\n\n"
         "🐍 `.py` — Python scripts\n"
