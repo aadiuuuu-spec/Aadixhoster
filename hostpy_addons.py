@@ -107,6 +107,20 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 return False
         return True
 
+    FEATURE_DEFAULTS = {
+        "cloudflare_tunnels": 1, "project_scanner": 1, "github_backup": 1,
+        "scheduled_broadcasts": 1, "webhooks": 1, "manual_payments": 1,
+        "support_tickets": 1, "referrals": 1, "maintenance_mode": 0,
+    }
+
+    def feature_enabled(key):
+        try:
+            with dbopen() as db:
+                row = db.execute("SELECT enabled FROM host_feature_flags WHERE key=?", (key,)).fetchone()
+            return bool(row[0]) if row else bool(FEATURE_DEFAULTS.get(key, 0))
+        except sqlite3.Error:
+            return bool(FEATURE_DEFAULTS.get(key, 0))
+
     def safe_url(value):
         parsed = urlparse(value)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -170,6 +184,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["ticket"])
     def ticket_cmd(message):
+        if not feature_enabled("support_tickets"):
+            bot.reply_to(message, "Support tickets are temporarily disabled.")
+            return
         body = (message.text or "").partition(" ")[2].strip()
         if not body:
             bot.reply_to(message, "Use: /ticket describe your issue")
@@ -302,6 +319,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["redeem"])
     def redeem_cmd(message):
+        if not feature_enabled("coupons"):
+            bot.reply_to(message, "Coupon redemption is disabled by the owner.")
+            return
         p = (message.text or "").split(maxsplit=1)
         if len(p) != 2:
             bot.reply_to(message, "Use: /redeem CODE")
@@ -329,6 +349,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["schedule"])
     def schedule_cmd(message):
+        if not feature_enabled("scheduled_broadcasts"):
+            bot.reply_to(message, "Scheduled broadcasts are disabled.")
+            return
         if not owner(message):
             return
         raw = (message.text or "").partition(" ")[2]
@@ -362,6 +385,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["webhook_add"])
     def webhook_add_cmd(message):
+        if not feature_enabled("webhooks"):
+            bot.reply_to(message, "Webhook management is disabled.")
+            return
         if not owner(message):
             return
         url = (message.text or "").partition(" ")[2].strip()
@@ -492,6 +518,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["referral"])
     def referral_cmd(message):
+        if not feature_enabled("referrals"):
+            bot.reply_to(message, "Referrals are temporarily disabled.")
+            return
         try:
             username = bot.get_me().username
             link = "https://t.me/%s?start=ref_%s" % (username, message.from_user.id)
@@ -510,6 +539,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["payrequest"])
     def payrequest_cmd(message):
+        if not feature_enabled("manual_payments"):
+            bot.reply_to(message, "Manual payments are temporarily disabled.")
+            return
         parts = (message.text or "").split(maxsplit=4)
         if len(parts) != 5 or not parts[1].isdigit():
             bot.reply_to(message, "Use: /payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE")
@@ -819,6 +851,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["scanproject"])
     def scan_project_cmd(message):
+        if not feature_enabled("project_scanner"):
+            bot.reply_to(message, "Project scanning is disabled by the owner.")
+            return
         parts = (message.text or "").split(maxsplit=2)
         if len(parts) == 2:
             uid, project_name = message.from_user.id, parts[1]
@@ -896,6 +931,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["githubbackup"])
     def github_backup_cmd(message):
+        if not feature_enabled("github_backup"):
+            bot.reply_to(message, "GitHub backup tools are disabled.")
+            return
         if not owner(message):
             return
         ok, detail = github_repo_ready(write=True)
@@ -942,6 +980,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["githubfiles"])
     def github_files_cmd(message):
+        if not feature_enabled("github_backup"):
+            bot.reply_to(message, "GitHub repository tools are disabled.")
+            return
         if not owner(message):
             return
         ok, detail = github_repo_ready()
@@ -972,6 +1013,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     @bot.message_handler(commands=["githubdownload"])
     def github_download_cmd(message):
+        if not feature_enabled("github_backup"):
+            bot.reply_to(message, "GitHub repository tools are disabled.")
+            return
         if not owner(message):
             return
         ok, detail = github_repo_ready()
