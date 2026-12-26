@@ -1167,7 +1167,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             try:
                 when=datetime.strptime(left.strip(),"%Y-%m-%d %H:%M").replace(tzinfo=now().tzinfo)
                 if not sep or not body.strip() or when <= now(): raise ValueError()
-                with dbopen() as db: db.execute("INSERT INTO schedules(run_at,body,status,created_by,created_at) VALUES(?,?,'pending',?,?)",(when.isoformat(),body.strip()[:3500],owner_id,now().isoformat()))
+                with dbopen() as db: db.execute("INSERT INTO schedules(run_at,body,status,created_at) VALUES(?,?,'pending',?)",(when.isoformat(),body.strip()[:3500],now().isoformat()))
                 audit(owner_id,"broadcast_scheduled",when.isoformat())
                 bot.reply_to(message,"✅ Broadcast scheduled for %s."%when.strftime("%Y-%m-%d %H:%M"))
             except Exception:
