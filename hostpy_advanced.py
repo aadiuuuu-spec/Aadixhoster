@@ -517,7 +517,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         if len(p) == 1:
             selected = theme_for(message.from_user.id)
             bot.reply_to(message, panel(message.from_user.id, "Your theme",
-                                        "Current: %s\nAvailable: %s\nSet yours: /theme_set NAME" %
+                                        "Current: %s\nAvailable: %s\nSet yours: /theme NAME" %
                                         (selected, ", ".join(THEMES))))
             return
         name = p[1].lower()
