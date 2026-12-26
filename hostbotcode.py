@@ -2829,22 +2829,47 @@ def ping(message):
     bot.edit_message_text(f"🏓 Pong! Latency: `{latency} ms`", message.chat.id, msg.message_id, parse_mode='Markdown')
 
 def _logic_help(message):
-    help_msg = (
-        "📖 *Help & Guide*" + "\\n"\n        "──────────────────────" + "\\n"\n        "🤖 *˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼* runs your Telegram bots 24/7 — upload, get approval, and start!" + "\\n"\n        "" + "\\n"\n        "⚡ *User Commands*" + "\\n"\n        "📤 /uploadfile — Upload a .py / .js / .zip project" + "\\n"\n        "📂 /checkfiles — Manage your projects" + "\\n"\n        "📦 /manualinstall — Install a package" + "\\n"\n        "👤 /myinfo — Profile and usage" + "\\n"\n        "🏓 /ping — Check response speed" + "\\n"\n        "🎁 /referral — Get your referral link" + "\\n"\n        "💳 /wallet — View wallet balance" + "\\n"\n        "🧾 /payrequest — Submit a manual payment reference" + "\\n"\n        "📄 /paymentstatus — Check payment requests" + "\\n"\n        "📚 /wallethistory — View wallet transactions" + "\\n"\n        "🎫 /ticket — Contact support" + "\\n"\n        "🎟️ /redeem CODE — Redeem a coupon" + "\\n"\n        "🔎 /scanproject PROJECT_NAME — Scan project files" + "\\n"\n        "🌐 /tunnel_start PROJECT PORT — Publish a running web app" + "\\n"\n        "🛑 /tunnel_stop PROJECT — Stop a project tunnel" + "\\n"\n        "🔗 /tunnels — View tunnel links" + "\\n"\n        "💎 /plan_status — View your plan" + "\\n"\n        "🎨 /theme [NAME] — View or change your theme" + "\\n"\n        "──────────────────────" + "\\n"\n        "📁 *Supported formats:* .py, .js, .zip" + "\\n"\n        "🔐 Uploaded projects require account and project approval before execution."
-    )
+    help_msg = "\n".join([
+            "📖 *Help & Guide*",
+            "──────────────────────",
+            "🤖 *˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼* runs your Telegram bots 24/7 — upload, get approval, and start!",
+            "",
+            "⚡ *User Commands*",
+            "📤 /uploadfile — Upload a .py / .js / .zip project",
+            "📂 /checkfiles — Manage your projects",
+            "📦 /manualinstall — Install a package",
+            "👤 /myinfo — Profile and usage",
+            "🏓 /ping — Check response speed",
+            "🎁 /referral — Get your referral link",
+            "💳 /wallet — View wallet balance",
+            "🧾 /payrequest — Submit a manual payment reference",
+            "📄 /paymentstatus — Check payment requests",
+            "📚 /wallethistory — View wallet transactions",
+            "🎫 /ticket — Contact support",
+            "🎟️ /redeem CODE — Redeem a coupon",
+            "🔎 /scanproject PROJECT_NAME — Scan project files",
+            "🌐 /tunnel_start PROJECT PORT — Publish a running web app",
+            "🛑 /tunnel_stop PROJECT — Stop a project tunnel",
+            "🔗 /tunnels — View tunnel links",
+            "💎 /plan_status — View your plan",
+            "🎨 /theme [NAME] — View or change your theme",
+            "──────────────────────",
+            "📁 *Supported formats:* .py, .js, .zip",
+            "🔐 Uploaded projects require account and project approval before execution."
+    ])
     if message.from_user and message.from_user.id == OWNER_ID:
         help_msg += (
-            "\\n\\n👑 *Owner Commands*\\n"
-            " /userqueue · /userapprove ID · /userreject ID [reason] · /useraccess ID · /projectqueue\\n"
-            " /payments · /paymentapprove ID · /paymentreject ID REASON\\n"
-            " /walletcredit USER_ID AMOUNT · /walletdebit USER_ID AMOUNT\\n"
-            " /tickets · /ticketreply ID MESSAGE · /ticketclose ID\\n"
-            " /coupon_create · /coupons · /coupon_delete · /schedule · /schedule_list · /schedule_cancel ID\\n"
-            " /webhook_add · /webhooks · /webhook_delete ID · /webhook_test · /auditx\\n"
-            " /statsx · /backupx · /githubstatus · /githubbackup · /githubfiles [path] · /githubdownload path\\n"
-            " /admin2fa CODE · /admin2fa_logout · /admin2fa_status · /plansx · /plan_set · /plan_extend · /plan_clear\\n"
-            " /analyticsx · /monitorx · /featuresx · /feature_set · /theme_set · /template_list · /template_set\\n"
-            " /exportx · /janitorx · /processx · /diagnosticsx · /diskx · /revenuex · /expiringx\\n"
+            "\n\n👑 *Owner Commands*\n"
+            " /userqueue · /userapprove ID · /userreject ID [reason] · /useraccess ID · /projectqueue\n"
+            " /payments · /paymentapprove ID · /paymentreject ID REASON\n"
+            " /walletcredit USER_ID AMOUNT · /walletdebit USER_ID AMOUNT\n"
+            " /tickets · /ticketreply ID MESSAGE · /ticketclose ID\n"
+            " /coupon_create · /coupons · /coupon_delete · /schedule · /schedule_list · /schedule_cancel ID\n"
+            " /webhook_add · /webhooks · /webhook_delete ID · /webhook_test · /auditx\n"
+            " /statsx · /backupx · /githubstatus · /githubbackup · /githubfiles [path] · /githubdownload path\n"
+            " /admin2fa CODE · /admin2fa_logout · /admin2fa_status · /plansx · /plan_set · /plan_extend · /plan_clear\n"
+            " /analyticsx · /monitorx · /featuresx · /feature_set · /theme_set · /template_list · /template_set\n"
+            " /exportx · /janitorx · /processx · /diagnosticsx · /diskx · /revenuex · /expiringx\n"
             " /subscriptions · /broadcast · /lockbot · /runallcode · /adminpanel · /usermanagement · /channeladd"
         )
     bot.reply_to(message, help_msg, parse_mode='Markdown')
