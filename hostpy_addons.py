@@ -1119,7 +1119,6 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             else:
                 bot.send_message(row["user_id"], "❌ Payment request #%s was rejected. Contact support if you need help." % request_id)
         except Exception: pass
-        bot.answer_callback_query(call.id, "Payment approved." if approve else "Payment rejected.")
         # Re-render the queue with a fresh snapshot.
         class _Call: pass
         proxy = _Call(); proxy.from_user=call.from_user; proxy.id=call.id; proxy.message=call.message
@@ -1154,8 +1153,8 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         with dbopen() as db:
             cur=db.execute("UPDATE schedules SET status='cancelled' WHERE id=? AND status='pending'",(int(p[1]),))
         audit(owner_id,"schedule_cancelled",p[1]) if cur.rowcount else None
-        bot.answer_callback_query(call.id,"Schedule cancelled." if cur.rowcount else "Pending schedule not found.",show_alert=True)
         dashboard_schedules(call)
+        bot.send_message(call.message.chat.id, "Schedule cancelled." if cur.rowcount else "Pending schedule not found.")
 
     def dashboard_schedule_add(call):
         if not _dash_owner(call): return
@@ -1193,8 +1192,8 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if len(p)!=2 or not p[1].isdigit(): bot.answer_callback_query(call.id,"Invalid ID.",show_alert=True); return
         with dbopen() as db: cur=db.execute("DELETE FROM webhooks WHERE id=?",(int(p[1]),))
         if cur.rowcount: audit(owner_id,"webhook_deleted",p[1])
-        bot.answer_callback_query(call.id,"Webhook deleted." if cur.rowcount else "Webhook not found.",show_alert=True)
         dashboard_webhooks(call)
+        bot.send_message(call.message.chat.id, "Webhook deleted." if cur.rowcount else "Webhook not found.")
 
     def dashboard_webhook_add(call):
         if not _dash_owner(call): return
@@ -1232,8 +1231,8 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         code=call.data[len("addon_coupon_delete_"):]
         with dbopen() as db: cur=db.execute("DELETE FROM coupons WHERE code=?",(code,))
         if cur.rowcount: audit(owner_id,"coupon_deleted",code)
-        bot.answer_callback_query(call.id,"Coupon deleted." if cur.rowcount else "Coupon not found.",show_alert=True)
         dashboard_coupons(call)
+        bot.send_message(call.message.chat.id, "Coupon deleted." if cur.rowcount else "Coupon not found.")
 
     def dashboard_coupon_add(call):
         if not _dash_owner(call): return
@@ -1276,8 +1275,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if prefix.endswith("close_"):
             with dbopen() as db: cur=db.execute("UPDATE tickets SET status='closed',updated_at=? WHERE id=? AND status='open'",(now().isoformat(),ticket_id))
             if cur.rowcount: audit(owner_id,"ticket_closed",str(ticket_id))
-            bot.answer_callback_query(call.id,"Ticket closed." if cur.rowcount else "Open ticket not found.",show_alert=True)
-            dashboard_tickets(call); return
+            dashboard_tickets(call)
+            bot.send_message(call.message.chat.id, "Ticket closed." if cur.rowcount else "Open ticket not found.")
+            return
         with dbopen() as db: row=db.execute("SELECT user_id,status FROM tickets WHERE id=?",(ticket_id,)).fetchone()
         if not row or row["status"]!="open": bot.answer_callback_query(call.id,"Open ticket not found.",show_alert=True); return
         bot.answer_callback_query(call.id)
