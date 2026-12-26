@@ -97,6 +97,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
           referrer_id INTEGER NOT NULL,referred_id INTEGER NOT NULL UNIQUE,
           created_at TEXT NOT NULL,PRIMARY KEY(referrer_id,referred_id));
         """)
+        coupon_cols = {row[1] for row in db.execute("PRAGMA table_info(coupons)").fetchall()}
+        if "expires_at" not in coupon_cols:
+            db.execute("ALTER TABLE coupons ADD COLUMN expires_at TEXT")
 
     @bot.message_handler(commands=["ticket"])
     def ticket_cmd(message):
@@ -174,23 +177,61 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if not owner(message):
             return
         p = (message.text or "").split()
-        if len(p) not in (3,4) or not p[2].isdigit() or (len(p)==4 and not p[3].isdigit()):
-            bot.reply_to(message, "Use: /coupon_create CODE DAYS [MAX_USES]")
+        if len(p) not in (3,4,5) or not p[2].isdigit() or (len(p)>=4 and not p[3].isdigit()):
+            bot.reply_to(message, "Use: /coupon_create CODE DAYS [MAX_USES] [YYYY-MM-DD]")
             return
         code = re.sub(r"[^A-Z0-9_-]", "", p[1].upper())[:32]
         days = int(p[2])
-        max_uses = int(p[3]) if len(p)==4 else 0
-        if not code or not 1 <= days <= 3650:
-            bot.reply_to(message, "Invalid code or days (1-3650).")
+        max_uses = int(p[3]) if len(p)>=4 else 0
+        expires_at = None
+        if len(p)==5:
+            try:
+                expires_at = datetime.strptime(p[4], "%Y-%m-%d").replace(tzinfo=now().tzinfo).isoformat()
+            except ValueError:
+                bot.reply_to(message, "Expiry must use YYYY-MM-DD.")
+                return
+        if not code or not 1 <= days <= 3650 or max_uses < 0:
+            bot.reply_to(message, "Invalid code, days (1-3650), or max uses.")
             return
         try:
             with dbopen() as db:
-                db.execute("INSERT INTO coupons(code,days,max_uses,created_at) VALUES(?,?,?,?)",
-                           (code, days, max_uses, now().isoformat()))
+                db.execute("INSERT INTO coupons(code,days,max_uses,created_at,expires_at) VALUES(?,?,?,?,?)",
+                           (code, days, max_uses, now().isoformat(), expires_at))
             audit(owner_id, "coupon_created", code)
-            bot.reply_to(message, "Coupon %s created for %s days." % (code, days))
+            bot.reply_to(message, "Coupon %s created for %s days%s." %
+                         (code, days, ("; expires " + p[4]) if expires_at else ""))
         except sqlite3.IntegrityError:
             bot.reply_to(message, "Coupon already exists.")
+
+    @bot.message_handler(commands=["coupons"])
+    def coupons_cmd(message):
+        if not owner(message):
+            return
+        with dbopen() as db:
+            rows = db.execute("SELECT code,days,max_uses,uses,expires_at FROM coupons ORDER BY code LIMIT 30").fetchall()
+        if not rows:
+            bot.reply_to(message, "No coupons configured.")
+            return
+        bot.reply_to(message, "\n".join("%s | %s days | uses %s/%s | expiry %s" %
+            (r["code"],r["days"],r["uses"],r["max_uses"] or "∞",r["expires_at"][:10] if r["expires_at"] else "never")
+            for r in rows))
+
+    @bot.message_handler(commands=["coupon_delete"])
+    def coupon_delete_cmd(message):
+        if not owner(message):
+            return
+        p=(message.text or "").split(maxsplit=1)
+        if len(p)!=2:
+            bot.reply_to(message,"Use: /coupon_delete CODE")
+            return
+        code=re.sub(r"[^A-Z0-9_-]","",p[1].upper())[:32]
+        with dbopen() as db:
+            cur=db.execute("DELETE FROM coupons WHERE code=?",(code,))
+        if cur.rowcount:
+            audit(owner_id,"coupon_deleted",code)
+            bot.reply_to(message,"Coupon deleted.")
+        else:
+            bot.reply_to(message,"Coupon not found.")
 
     @bot.message_handler(commands=["redeem"])
     def redeem_cmd(message):
@@ -205,6 +246,8 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             c = db.execute("SELECT * FROM coupons WHERE code=?", (code,)).fetchone()
             if not c:
                 db.rollback(); bot.reply_to(message, "Coupon not found."); return
+            if c["expires_at"] and c["expires_at"] < now().isoformat():
+                db.rollback(); bot.reply_to(message, "Coupon expired."); return
             if c["max_uses"] and c["uses"] >= c["max_uses"]:
                 db.rollback(); bot.reply_to(message, "Coupon usage limit reached."); return
             if db.execute("SELECT 1 FROM coupon_uses WHERE code=? AND user_id=?", (code,uid)).fetchone():
