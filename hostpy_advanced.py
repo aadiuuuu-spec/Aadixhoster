@@ -881,8 +881,8 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             value=0 if row[0] else 1
             db.execute("UPDATE host_feature_flags SET enabled=?,updated_by=?,updated_at=? WHERE key=?",(value,owner_id,datetime.now().isoformat(),key))
         audit(owner_id,"feature_flag_changed","%s=%s"%(key,value))
-        bot.answer_callback_query(call.id,"Enabled" if value else "Disabled")
         dashboard_features(call)
+        bot.send_message(call.message.chat.id, "Feature %s is now %s."%(key,"enabled" if value else "disabled"))
 
     def dashboard_themes(call):
         if not _dash_owner(call): return
@@ -902,8 +902,8 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         with db_lock, connect() as db:
             db.execute("INSERT OR REPLACE INTO host_settings(key,value,updated_by,updated_at) VALUES('global_theme',?,?,?)",(name,owner_id,datetime.now().isoformat()))
         audit(owner_id,"global_theme_changed",name)
-        bot.answer_callback_query(call.id,"Global theme set to "+name.title())
         dashboard_themes(call)
+        bot.send_message(call.message.chat.id, "Global theme set to "+name.title())
 
     def dashboard_plans(call):
         if not _dash_owner(call): return
@@ -974,8 +974,9 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         if not row: bot.answer_callback_query(call.id,"Tunnel not found.",show_alert=True); return
         key="%s_%s"%(row[0],row[1])
         stopped=stop_tunnel_record(key)
-        bot.answer_callback_query(call.id,"Tunnel stopped." if stopped else "Tunnel process is not tracked in memory; database record was not changed.",show_alert=True)
         dashboard_tunnels(call)
+        if not stopped:
+            bot.send_message(call.message.chat.id, "Tunnel process is not tracked in memory; no stop was confirmed.")
 
     def dashboard_templates(call):
         if not _dash_owner(call): return
@@ -1021,7 +1022,6 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             c=db.execute("DELETE FROM coupons WHERE expires_at IS NOT NULL AND expires_at<?",(datetime.now().isoformat(),)).rowcount
             t=db.execute("DELETE FROM tickets WHERE status='closed' AND updated_at<?",(cutoff,)).rowcount
         audit(owner_id,"janitor_run","audit=%s; coupons=%s; tickets=%s"%(a,c,t))
-        bot.answer_callback_query(call.id,"Cleanup completed.")
         _dash_render(call,"✅ CLEANUP COMPLETED\\n\\nAudit entries removed: %s\\nExpired coupons removed: %s\\nOld closed tickets removed: %s"%(a,c,t),
                      types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home")))
 
