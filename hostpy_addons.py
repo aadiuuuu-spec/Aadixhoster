@@ -110,7 +110,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
     FEATURE_DEFAULTS = {
         "cloudflare_tunnels": 1, "project_scanner": 1, "github_backup": 1,
         "scheduled_broadcasts": 1, "webhooks": 1, "manual_payments": 1,
-        "support_tickets": 1, "referrals": 1, "maintenance_mode": 0,
+        "support_tickets": 1, "referrals": 1, "coupons": 1, "maintenance_mode": 0,
     }
 
     def feature_enabled(key):
@@ -490,6 +490,8 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         return expiry
 
     def process_referral_start(message):
+        if not feature_enabled("referrals"):
+            return
         parts = (message.text or "").split(maxsplit=1)
         if len(parts) != 2 or not parts[1].startswith("ref_"):
             return
@@ -1053,4 +1055,4 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
 
     threading.Thread(target=scheduler_loop,name="aadixhost-addon-scheduler",daemon=True).start()
     logger.info("AadiXHost add-ons registered: tickets, coupons, payments, wallet, referrals, scheduler, webhooks, GitHub tools, audit, stats, backup")
-    return {"process_referral_start": process_referral_start}
+    return {"process_referral_start": process_referral_start, "owner": owner}
