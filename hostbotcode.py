@@ -2462,9 +2462,10 @@ def process_zip_file(file_content, file_name_zip, user_id, user_folder, message,
             f.write(file_content)
 
         # Validate paths, entry types, file counts and expanded sizes before extraction.
-        from archive_safety import safe_extract_zip
+        from archive_safety import flatten_single_root_directory, safe_extract_zip
         with zipfile.ZipFile(zip_path, 'r') as zip_ref:
             safe_extract_zip(zip_ref, temp_dir)
+        flatten_single_root_directory(temp_dir)
 
         extracted_items = [f for f in os.listdir(temp_dir) if f != "upload.zip"]
         py_files = [f for f in extracted_items if f.endswith('.py')]
