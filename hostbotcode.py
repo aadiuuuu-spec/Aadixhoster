@@ -1434,6 +1434,10 @@ def save_user_file(user_id, project_name, main_file, file_type='py'):
         try:
             c.execute('INSERT OR REPLACE INTO user_files (user_id, project_name, main_file, file_type) VALUES (?, ?, ?, ?)',
                       (user_id, project_name, main_file, file_type))
+            c.execute("""INSERT OR IGNORE INTO project_access_approvals
+                         (user_id,project_name,status,reason,created_at)
+                         VALUES(?,?,'pending','Project requires owner review',?)""",
+                      (user_id, project_name, datetime.now().isoformat()))
             conn.commit()
             if user_id not in user_files: user_files[user_id] = []
             user_files[user_id] = [(pn, mf, ft) for pn, mf, ft in user_files[user_id] if pn != project_name]
@@ -2298,6 +2302,11 @@ def _logic_send_welcome(message):
             _referral_processor(message)
     except Exception:
         logger.exception("Referral start processing failed")
+    if user_id != OWNER_ID and get_user_access_status(user_id) != "approved":
+        try:
+            bot.send_message(chat_id, "🔐 Your account is awaiting owner approval. You can submit projects, but they cannot run until your account and each project are approved.")
+        except Exception:
+            pass
     # Re-register users who exist in DB (have files) but not in active_users in memory
     # This happens when the bot is restarted without persistent state in memory
     if user_id not in active_users:
@@ -2327,6 +2336,7 @@ def _logic_send_welcome(message):
                     f"✳️ *Username:* @{safe_username}\n"
                     f"🆔 *ID:* `{user_id}`\n"
                     f"📝 *Bio:* {safe_bio}\n"
+                    f"🔐 *Access:* Pending owner approval — use /userqueue\n"
                     f"──────────────────────")
                 bot.send_message(OWNER_ID, notif, parse_mode='Markdown')
                 if notification_photo_file_id: bot.send_photo(OWNER_ID, notification_photo_file_id, caption=f"New user {user_id}")
@@ -3003,6 +3013,11 @@ def setup_command_menu():
         types.BotCommand('diskx',             '💽 View disk usage'),
         types.BotCommand('revenuex',          '💰 Revenue and growth report'),
         types.BotCommand('expiringx',         '⏳ View upcoming plan expiries'),
+        types.BotCommand('userqueue',         '👥 Review pending user access'),
+        types.BotCommand('userapprove',       '✅ Approve a user ID'),
+        types.BotCommand('userreject',        '❌ Reject a user ID'),
+        types.BotCommand('useraccess',        '🔎 Inspect user and project access'),
+        types.BotCommand('projectqueue',      '📦 Review saved projects'),
     ]
 
     try:
