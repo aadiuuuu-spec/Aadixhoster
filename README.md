@@ -19,6 +19,8 @@ Set the following environment variables on your hosting provider:
 - `UPDATES_CHANNEL` — updates channel, default `@Aadixbots`.
 - `DATA_DIR` — persistent writable directory on your provider. Mount persistent storage here to retain database and uploaded files across redeploys.
 - `PORT` — supplied automatically by many PaaS providers.
+- `GITHUB_TOKEN` — optional fine-grained GitHub token with Contents read/write access to the private backup repository.
+- `GITHUB_REPOSITORY` — optional private repository in `owner/repo` format for backup and file browsing.
 
 ## Deploy
 - Use Python **3.12** (recommended) or another Python version supported by all listed packages.
@@ -69,9 +71,13 @@ The optional command tools are registered at startup without replacing the exist
 - `/auditx` — review add-on audit events.
 - `/statsx` — extended user, project, ticket and scheduler counts.
 - `/backupx` — send an SQLite backup of the main bot database to the owner.
+- `/githubstatus`, `/githubbackup` — check the configured private GitHub repository and upload a timestamped SQLite backup.
+- `/githubfiles [path]`, `/githubdownload path/to/file` — browse and download files from the configured private repository.
+- `/webhooks`, `/webhook_delete ID` — list and remove webhook endpoints.
+- `/schedule_cancel ID` — cancel a pending scheduled broadcast.
 - `/referral` — create a referral link; a new referred user rewards the referrer with 7 subscription days.
 - `/wallet`, `/wallethistory` — view wallet balance and transactions; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
 - `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` and `/paymentstatus` — submit a manual payment reference and check its status. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
 
-Add-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
+GitHub backup requires a private repository and environment-only token; tokens are never entered in Telegram chat or saved in the bot database. The referral reward is granted only when a genuinely new account starts with a referral link.\n\nAdd-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
 
