@@ -3644,6 +3644,9 @@ def stop_bot_callback(call):
 
 def restart_bot_callback(call):
     try:
+        if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+            bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
+            return
         _, script_owner_id_str, project_name = call.data.split('_', 2)
         script_owner_id = int(script_owner_id_str)
         requesting_user_id = call.from_user.id
