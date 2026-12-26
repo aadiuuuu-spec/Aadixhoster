@@ -2811,6 +2811,92 @@ def command_send_welcome(message):
         logger.exception("Referral start handler failed")
     _logic_send_welcome(message)
 
+def _approval_owner_only(message):
+    if message.from_user.id != OWNER_ID:
+        bot.reply_to(message, "⛔ Owner only.")
+        return False
+    return True
+
+@bot.message_handler(commands=['userqueue'])
+def command_userqueue(message):
+    if not _approval_owner_only(message): return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute("""SELECT a.user_id,a.created_at
+                FROM user_access_approvals a
+                WHERE a.status='pending' ORDER BY a.created_at ASC LIMIT 50""").fetchall()
+        finally: conn.close()
+    if not rows:
+        bot.reply_to(message, "✅ No pending user-access requests.")
+        return
+    lines = ["👥 Pending user approvals"]
+    for uid, created in rows:
+        lines.append("• " + str(uid) + " — submitted " + md_escape(str(created or "unknown")))
+    lines.append("\nApprove: /userapprove USER_ID")
+    lines.append("Reject: /userreject USER_ID [reason]")
+    bot.reply_to(message, "\n".join(lines))
+
+@bot.message_handler(commands=['userapprove'])
+def command_userapprove(message):
+    if not _approval_owner_only(message): return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(message, "Usage: /userapprove USER_ID")
+        return
+    uid = int(parts[1])
+    if uid == OWNER_ID:
+        bot.reply_to(message, "Owner access is already trusted.")
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            exists = conn.execute("SELECT 1 FROM active_users WHERE user_id=?", (uid,)).fetchone()
+        finally: conn.close()
+    if not exists:
+        bot.reply_to(message, "User not found. Ask them to open the bot with /start first.")
+        return
+    set_user_access_status(uid, "approved", "Approved by owner", message.from_user.id)
+    try: bot.send_message(uid, "✅ Your hosting account access has been approved. Each project still needs separate approval.")
+    except Exception: pass
+    bot.reply_to(message, "✅ User " + str(uid) + " approved. Project approvals remain separate.")
+
+@bot.message_handler(commands=['userreject'])
+def command_userreject(message):
+    if not _approval_owner_only(message): return
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 2 or not parts[1].isdigit():
+        bot.reply_to(message, "Usage: /userreject USER_ID [reason]")
+        return
+    uid = int(parts[1])
+    if uid == OWNER_ID:
+        bot.reply_to(message, "Owner access cannot be rejected.")
+        return
+    reason = parts[2] if len(parts) > 2 else "Rejected by owner"
+    set_user_access_status(uid, "rejected", reason, message.from_user.id)
+    try: bot.send_message(uid, "❌ Your hosting account request was rejected.\nReason: " + reason[:300])
+    except Exception: pass
+    bot.reply_to(message, "❌ User " + str(uid) + " rejected.")
+
+@bot.message_handler(commands=['useraccess'])
+def command_useraccess(message):
+    if not _approval_owner_only(message): return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(message, "Usage: /useraccess USER_ID")
+        return
+    uid = int(parts[1])
+    status = get_user_access_status(uid)
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            projects = conn.execute("""SELECT project_name,status FROM project_access_approvals
+                WHERE user_id=? ORDER BY created_at DESC LIMIT 50""", (uid,)).fetchall()
+        finally: conn.close()
+    lines = ["User " + str(uid) + ": " + status.upper(), "Project access:"]
+    lines.extend(["• " + str(name) + " — " + str(state) for name, state in projects] or ["• No project records"])
+    bot.reply_to(message, "\n".join(lines))
+
 @bot.message_handler(commands=['help'])
 def command_help(message): _logic_help(message)
 
