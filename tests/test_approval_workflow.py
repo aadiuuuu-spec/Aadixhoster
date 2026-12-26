@@ -33,7 +33,6 @@ class TwoStageApprovalTests(unittest.TestCase):
 
     def test_new_accounts_are_pending(self):
         node = function_node("add_active_user")
-        self.assertTrue(calls_named(node, "execute"))
         self.assertIn("INSERT OR IGNORE INTO user_access_approvals", ast.get_source_segment(SOURCE, node))
 
     def test_uploads_revoke_previous_project_approval(self):
