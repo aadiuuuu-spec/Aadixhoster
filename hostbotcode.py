@@ -2674,7 +2674,16 @@ def execute_broadcast(broadcast_text, photo_id, video_id, caption, admin_chat_id
 # --- Command Handlers ---
 # ============================================================
 @bot.message_handler(commands=['start'])
-def command_send_welcome(message): _logic_send_welcome(message)
+def command_send_welcome(message):
+    # Referral reward handler runs before the welcome flow registers the user,
+    # so existing users cannot claim a reward by reopening a referral URL.
+    try:
+        referral_handler = ADDON_HANDLERS.get("process_referral_start")
+        if referral_handler:
+            referral_handler(message)
+    except Exception:
+        logger.exception("Referral start handler failed")
+    _logic_send_welcome(message)
 
 @bot.message_handler(commands=['help'])
 def command_help(message): _logic_help(message)
@@ -4787,7 +4796,7 @@ if __name__ == '__main__':
                 f"📊 Data Dir: {IROTECH_DIR}\n🔑 Owner ID: {OWNER_ID}\n"
                 f"🛡️ Admins: {len(admin_ids)} | 🚫 Banned: {len(banned_users)}\n" + "="*50)
     startup()
-    ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger, user_subscriptions)
+    ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger, user_subscriptions, active_users)
     keep_alive()
     setup_command_menu()
     logger.info("🚀 Starting polling...")
