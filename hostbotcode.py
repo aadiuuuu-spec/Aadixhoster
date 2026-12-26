@@ -378,10 +378,8 @@ def md_escape(text):
     return text
 
 def get_user_folder(user_id, project_name=None):
-    if project_name:
-        user_folder = os.path.join(UPLOAD_BOTS_DIR, str(user_id), str(project_name))
-    else:
-        user_folder = os.path.join(UPLOAD_BOTS_DIR, str(user_id))
+    from path_safety import safe_project_directory
+    user_folder = safe_project_directory(UPLOAD_BOTS_DIR, user_id, project_name)
     os.makedirs(user_folder, exist_ok=True)
     return user_folder
 
