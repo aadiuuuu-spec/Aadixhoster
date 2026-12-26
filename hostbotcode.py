@@ -3749,6 +3749,14 @@ def handle_callbacks(call):
     try:
         if data == 'upload': upload_callback(call)
         elif data == 'check_files': check_files_callback(call)
+        elif data.startswith('filep_'): file_control_callback(call)
+        elif data.startswith('umfilep_'): um_file_control_callback(call)
+        elif data.startswith('changemainp_'): change_main_file_callback(call)
+        elif data.startswith('startp_'): start_bot_callback(call)
+        elif data.startswith('stopp_'): stop_bot_callback(call)
+        elif data.startswith('restartp_'): restart_bot_callback(call)
+        elif data.startswith('deletep_'): delete_bot_callback(call)
+        elif data.startswith('logsp_'): logs_bot_callback(call)
         elif data.startswith('file_'): file_control_callback(call)
         elif data.startswith('umfile_'): um_file_control_callback(call)
         elif data.startswith('changemain_'): change_main_file_callback(call)
@@ -3852,8 +3860,11 @@ def owner_required_callback(call, func_to_run):
 def change_main_file_callback(call):
     """Let the user change the main file of an existing project."""
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "changemainp_", "changemain_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         if not (requesting_user_id == script_owner_id or requesting_user_id == OWNER_ID):
             bot.answer_callback_query(call.id, "⚠️ Permission denied.", show_alert=True); return
@@ -3962,8 +3973,11 @@ def check_files_callback(call):
 def file_control_callback(call):
     """File control panel opened from Check Files — back button returns to own file list."""
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "filep_", "file_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
             bot.answer_callback_query(call.id, "⚠️ You can only manage your own projects.", show_alert=True)
@@ -3999,8 +4013,11 @@ def file_control_callback(call):
 def um_file_control_callback(call):
     """File control panel opened from User Management — back button returns to that user's file panel."""
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "umfilep_", "umfile_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open the user project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         if requesting_user_id not in admin_ids:
             bot.answer_callback_query(call.id, "⚠️ Admin only.", show_alert=True); return
@@ -4037,8 +4054,11 @@ def start_bot_callback(call):
         if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
             bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
             return
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "startp_", "start_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id == OWNER_ID):
@@ -4106,8 +4126,11 @@ def start_bot_callback(call):
 
 def stop_bot_callback(call):
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "stopp_", "stop_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4152,8 +4175,11 @@ def restart_bot_callback(call):
         if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
             bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
             return
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "restartp_", "restart_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4211,8 +4237,11 @@ def restart_bot_callback(call):
 
 def delete_bot_callback(call):
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "deletep_", "delete_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4250,8 +4279,11 @@ def delete_bot_callback(call):
 
 def logs_bot_callback(call):
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "logsp_", "logs_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -5304,11 +5336,11 @@ def process_project_access_callback(call, approved):
 # ============================================================
 def process_approve_file(call):
     """Approve a pending .py or .js file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "approve_file", "script")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     if user_id not in pending_script_files or project_name not in pending_script_files[user_id]:
         bot.answer_callback_query(call.id, "❌ Pending entry not found.", show_alert=True); return
     if get_user_access_status(user_id) != "approved":
@@ -5345,11 +5377,11 @@ def process_approve_file(call):
 
 def process_reject_file(call):
     """Reject a pending .py or .js file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "reject_file", "script")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     set_project_access_status(user_id, project_name, "rejected",
                               "Rejected by owner", OWNER_ID)
     running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
@@ -5379,11 +5411,11 @@ def process_reject_file(call):
 
 def process_approve_zip(call):
     """Approve a pending ZIP file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "approve_zip", "zip")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     if get_user_access_status(user_id) != "approved":
         bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
         return
@@ -5413,11 +5445,11 @@ def process_approve_zip(call):
 
 def process_reject_zip(call):
     """Reject a pending ZIP file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "reject_zip", "zip")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     set_project_access_status(user_id, project_name, "rejected",
                               "Rejected by owner", OWNER_ID)
     running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
