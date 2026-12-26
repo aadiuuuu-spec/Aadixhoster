@@ -45,6 +45,18 @@ Set the following environment variables on your hosting provider:
 - `DATA_DIR` makes persistent storage configurable across hosting providers.
 - Bot token and owner ID no longer have hardcoded fallback credentials.
 
+## Button-driven admin dashboard
+
+Open `/adminpanel` to use the AadiXHost Control Center. The dashboard is split into role-based sections; it is not a dump of every command into one help message.
+
+- **Admins:** Users & Access, Projects & Reviews, Bot Operations, and the basic statistics they are authorized to view.
+- **Owner only:** user/project approval queues, wallet adjustments and ledger history, payment review, analytics and host monitoring, diagnostics, audit log, global themes, feature flags, plan assignment, scheduled broadcasts, webhooks, GitHub backups, CSV exports, coupons, support tickets, Cloudflare tunnels, message templates and cleanup.
+- Mutating actions use owner-checked callbacks. Financial changes are written to the wallet ledger; wallet debits cannot make a balance negative. Payment approvals update the subscription and payment record together. Cleanup has a preview and a separate confirmation button.
+- Dashboard lists include action buttons where supported, plus a Dashboard Home route. Parameterized actions ask for the required values in a follow-up prompt and support `/cancel`.
+- Project review buttons use short-lived callback tokens to stay within Telegram's callback-data size limit.
+
+The dashboard is an additional UI for existing commands and database features; it does not replace the underlying command handlers. GitHub backup still requires `GITHUB_TOKEN` and `GITHUB_REPOSITORY`; Cloudflare tunnel start still requires `cloudflared` installed on the host. Telegram button visibility is not a substitute for server-side authorization: owner-only actions check the numeric `OWNER_ID` when handling callbacks.
+
 ## Two-stage owner approval workflow
 - New and existing user accounts are stored in `user_access_approvals` with `pending`, `approved` or `rejected` status. Existing accounts are seeded as pending on first migration, so the owner must explicitly review them.
 - New and existing projects are stored separately in `project_access_approvals`. Existing projects are seeded as pending on migration; each project must be approved independently.

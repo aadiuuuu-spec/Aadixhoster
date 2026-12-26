@@ -18,6 +18,7 @@ import sys
 import venv
 import atexit
 import requests
+import hashlib
 
 # --- Flask Keep Alive ---
 import socket as _socket
@@ -175,6 +176,7 @@ pending_modules = {}         # {user_id: {module_name: package_name}}
 # Holds in-progress upload state while asking user for project name / main file
 # {user_id: {'file_content': bytes, 'file_name': str, 'file_ext': str, 'project_name': str|None}}
 pending_file_uploads = {}
+pending_project_callback_map = {}  # short callback token -> (user_id, project_name)
 bot_locked = False
 force_join_channels = []  # list of channels users must join before using the bot
 
@@ -2007,8 +2009,10 @@ def _dashboard_project_queue(call):
                           reply_markup=markup, parse_mode="Markdown")
     for uid, project_name, created_at in rows:
         row_markup = types.InlineKeyboardMarkup()
-        row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s_%s" % (uid, project_name)),
-                       _inline_button("❌ Reject Project", callback_data="pr_%s_%s" % (uid, project_name)))
+        token = hashlib.sha1(("%s:%s:%s" % (uid, project_name, time.time_ns())).encode("utf-8")).hexdigest()[:12]
+        pending_project_callback_map[token] = (int(uid), project_name)
+        row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s" % token),
+                       _inline_button("❌ Reject Project", callback_data="pr_%s" % token))
         bot.send_message(call.message.chat.id, "User: %s\\nProject: %s\\nSubmitted: %s\\nStatus: PENDING" %
                          (uid, project_name, (created_at or "")[:16]), reply_markup=row_markup)
 
@@ -2162,27 +2166,28 @@ def _show_dashboard_section(call, section):
                   [("👥 User Management", "user_management"), ("🧾 Pending User Approvals", "dash_userqueue")]),
         "projects": ("📦 *Projects & Reviews*\\nReview uploads and saved projects before execution.",
                      [("📋 Pending Uploads", "pending_files"), ("📦 Saved Project Queue", "dash_projectqueue"), ("▶️ Run Approved Scripts", "run_all_scripts")]),
-        "operations": ("⚙️ *Bot Operations*\\nControl service availability and announcements.",
-                       [("📢 Broadcast", "broadcast"), ("🔒 Lock / Unlock Bot", "lock_bot"), ("📢 Force-Join Channels", "channel_add"), ("▶️ Run All Scripts", "run_all_scripts")]),
+        "operations": ("⚙️ *Bot Operations*\\nControl availability, announcements and force-join requirements.",
+                       [("📢 Broadcast", "broadcast"), ("🔒 Lock Bot", "lock_bot"), ("🔓 Unlock Bot", "unlock_bot"), ("📢 Add Force-Join Channel", "channel_add"), ("▶️ Run All Approved Scripts", "run_all_scripts")]),
         "finance": ("💳 *Plans & Payments*\\nManage subscriptions, payment reviews and wallet operations.",
                     [("💳 Subscriptions", "subscription"), ("🧾 Payment Review Queue", "dash_payments"), ("💰 Wallet & Ledger", "dash_wallet"), ("💎 Plan Catalogue", "dash_plans")]),
-        "analytics": ("📊 *Analytics & Monitoring*\\nInspect service health, usage, disk and revenue.",
-                      [("📊 Statistics", "stats"), ("📈 Advanced Analytics", "dash_analyticsx"), ("🖥️ Resource Monitor", "dash_monitorx"), ("🩺 Diagnostics", "dash_diagnostics")]),
-        "security": ("🛡️ *Security & Settings*\\nReview audit events and manage settings.",
-                     [("🧾 Audit Log", "dash_audit"), ("🎨 Themes", "dash_theme"), ("🛠️ Feature Flags", "dash_features")]),
-        "advanced": ("🧩 *Features & Integrations*\\nManage scheduler, webhooks, backups and plans.",
-                     [("🗓️ Scheduler", "dash_scheduler"), ("🔗 Webhooks", "dash_webhooks"), ("🐙 GitHub Backup", "dash_github"), ("💎 Plans", "dash_plans"), ("📤 Data Export", "dash_export")])
+        "analytics": ("📊 *Analytics & Monitoring*\\nLive service health, usage, storage and revenue reports.",
+                      [("📊 Basic Statistics", "stats"), ("📈 Advanced Analytics", "dash_analyticsx"), ("🖥️ Resource Monitor", "dash_monitorx"), ("🩺 System Diagnostics", "dash_diagnostics"), ("💽 Disk Usage", "dash_disk"), ("💰 Revenue Summary", "dash_revenue")]),
+        "security": ("🛡️ *Security & Settings*\\nAudit events, feature switches and appearance.",
+                     [("🧾 Audit Log", "dash_audit"), ("🎨 Global Theme", "dash_theme"), ("🛠️ Feature Flags", "dash_features"), ("🧹 Database Cleanup", "dash_janitor")]),
+        "advanced": ("🧩 *Features & Integrations*\\nManage integrations and hosting extensions from buttons.",
+                     [("🗓️ Scheduled Broadcasts", "dash_scheduler"), ("🔗 Webhooks", "dash_webhooks"), ("🐙 GitHub Backup", "dash_github"), ("💎 Plan Catalogue", "dash_plans"), ("📤 CSV Data Export", "dash_export"), ("🎟️ Coupons", "dash_coupons"), ("🎫 Support Tickets", "dash_tickets"), ("🌐 Cloudflare Tunnels", "dash_tunnels"), ("📝 Message Templates", "dash_templates")])
     }
     title, buttons = pages[section]
     owner_only = {"dash_userqueue", "dash_projectqueue", "dash_payments",
-                  "dash_wallet", "dash_analyticsx", "dash_monitorx",
-                  "dash_diagnostics", "dash_audit", "dash_theme",
-                  "dash_features", "dash_scheduler", "dash_webhooks",
-                  "dash_github", "dash_plans", "dash_export"}
+                  "dash_wallet", "dash_analyticsx", "dash_monitorx", "dash_diagnostics",
+                  "dash_disk", "dash_revenue", "dash_audit", "dash_theme", "dash_features",
+                  "dash_scheduler", "dash_webhooks", "dash_github", "dash_plans",
+                  "dash_export", "dash_coupons", "dash_tickets", "dash_tunnels",
+                  "dash_templates", "dash_janitor"}
     if user_id != OWNER_ID:
         buttons = [(label, callback) for label, callback in buttons
                    if callback not in owner_only]
-        if section == "advanced":
+        if section in {"advanced", "security"}:
             bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
             return
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -3724,19 +3729,14 @@ def handle_callbacks(call):
             admin_required_callback(call, lambda c, section=data[5:]: _show_dashboard_section(c, section))
         elif data == 'dash_userqueue': owner_required_callback(call, _dashboard_user_queue)
         elif data == 'dash_projectqueue': owner_required_callback(call, _dashboard_project_queue)
-        elif data == 'dash_payments': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /payments to review manual payment requests."))
-        elif data == 'dash_wallet': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Wallet actions: /walletcredit USER_ID AMOUNT and /walletdebit USER_ID AMOUNT."))
-        elif data == 'dash_analyticsx': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /analyticsx [DAYS] for advanced analytics."))
-        elif data == 'dash_monitorx': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /monitorx to view system resource usage."))
-        elif data == 'dash_diagnostics': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /diagnosticsx for system diagnostics."))
-        elif data == 'dash_audit': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /auditx to view the audit log."))
-        elif data == 'dash_theme': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /theme_set NAME to set the global theme."))
-        elif data == 'dash_features': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /featuresx and /feature_set KEY on|off to manage feature flags."))
-        elif data == 'dash_scheduler': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /schedule, /schedule_list or /schedule_cancel ID to manage broadcasts."))
-        elif data == 'dash_webhooks': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /webhooks, /webhook_add URL, /webhook_test or /webhook_delete ID."))
-        elif data == 'dash_github': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /githubstatus and /githubbackup to manage backups."))
-        elif data == 'dash_plans': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /plansx, /plan_set USER_ID PLAN [DAYS], /plan_extend USER_ID DAYS or /plan_clear USER_ID."))
-        elif data == 'dash_export': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /exportx users|projects|payments|audit to export data."))
+        elif data in {'dash_payments','dash_audit','dash_scheduler','dash_webhooks','dash_coupons','dash_tickets','dash_github','dash_export'}:
+            owner_required_callback(call, lambda c, key=data: ADDON_HANDLERS.get("dashboard_routes", {}).get(key, lambda x: bot.answer_callback_query(x.id, "Dashboard action unavailable.", show_alert=True))(c))
+        elif data in {'dash_analyticsx','dash_monitorx','dash_diagnostics','dash_disk','dash_revenue','dash_features','dash_theme','dash_plans','dash_tunnels','dash_templates','dash_janitor'}:
+            owner_required_callback(call, lambda c, key=data: ADVANCED_HANDLERS.get("dashboard_routes", {}).get(key, lambda x: bot.answer_callback_query(x.id, "Dashboard action unavailable.", show_alert=True))(c))
+        elif data.startswith('addon_'):
+            owner_required_callback(call, lambda c: ADDON_HANDLERS.get("dashboard_dispatch", lambda x: False)(c))
+        elif data.startswith('adv_'):
+            owner_required_callback(call, lambda c: ADVANCED_HANDLERS.get("dashboard_dispatch", lambda x: False)(c))
         elif data == 'admin_panel': admin_required_callback(call, admin_panel_callback)
         elif data == 'add_admin': owner_required_callback(call, add_admin_init_callback)
         elif data == 'remove_admin': owner_required_callback(call, remove_admin_init_callback)
@@ -5184,8 +5184,16 @@ def process_user_access_callback(call, approved):
 
 def process_project_access_callback(call, approved):
     try:
-        _, uid_text, project_name = call.data.split("_", 2)
-        uid = int(uid_text)
+        parts = call.data.split("_", 2)
+        if len(parts) == 2:
+            target = pending_project_callback_map.pop(parts[1], None)
+            if not target:
+                bot.answer_callback_query(call.id, "This review button expired. Reopen the project queue.", show_alert=True)
+                return
+            uid, project_name = target
+        else:
+            _, uid_text, project_name = parts
+            uid = int(uid_text)
         if get_user_access_status(uid) != "approved":
             bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
             return

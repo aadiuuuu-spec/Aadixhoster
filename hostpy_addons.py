@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Additive AadiXHost utilities; existing hosting handlers and UI remain unchanged."""
-import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, base64, posixpath, hashlib, hmac, struct
+import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, csv, base64, posixpath, hashlib, hmac, struct
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -1053,6 +1053,335 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         except Exception as exc:
             bot.reply_to(message, "GitHub download failed: %s" % str(exc)[:180])
 
+
+    # Dashboard callback actions: these use the same DB helpers and business
+    # rules as the slash-command handlers, rather than merely printing commands.
+    def _dash_owner(call):
+        if not call.from_user or call.from_user.id != owner_id:
+            bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+            return False
+        return True
+
+    def _dash_show(call, text, markup=None):
+        bot.answer_callback_query(call.id)
+        try:
+            bot.edit_message_text(text, call.message.chat.id, call.message.message_id,
+                                  reply_markup=markup, disable_web_page_preview=True)
+        except Exception as exc:
+            if "message is not modified" not in str(exc).lower():
+                logger.exception("Add-on dashboard render failed")
+                bot.send_message(call.message.chat.id, text, reply_markup=markup,
+                                 disable_web_page_preview=True)
+
+    def dashboard_payments(call):
+        if not _dash_owner(call): return
+        with dbopen() as db:
+            rows = db.execute("SELECT id,user_id,days,amount,method,reference,created_at FROM payment_requests WHERE status='pending' ORDER BY id DESC LIMIT 15").fetchall()
+            count = db.execute("SELECT COUNT(*) FROM payment_requests WHERE status='pending'").fetchone()[0]
+        markup = types.InlineKeyboardMarkup()
+        for row in rows:
+            markup.row(types.InlineKeyboardButton("✅ Approve #%s" % row["id"], callback_data="addon_pay_ok_%s" % row["id"]),
+                       types.InlineKeyboardButton("❌ Reject #%s" % row["id"], callback_data="addon_pay_no_%s" % row["id"]))
+        markup.add(types.InlineKeyboardButton("🏠 Dashboard Home", callback_data="dash_home"))
+        body = ["💳 PAYMENT REVIEW", "Pending requests: %s" % count, ""]
+        for row in rows:
+            body.append("#%s · User %s · %.2f · %s days" % (row["id"],row["user_id"],row["amount"],row["days"]))
+            body.append("%s: %s" % (row["method"],row["reference"][:100]))
+        if not rows: body.append("No pending payment requests.")
+        _dash_show(call, "\\n".join(body), markup)
+
+    def dashboard_payment_decision(call):
+        if not _dash_owner(call): return
+        parts = call.data.split("_")
+        if len(parts) != 4 or not parts[3].isdigit():
+            bot.answer_callback_query(call.id, "Invalid payment action.", show_alert=True); return
+        request_id = int(parts[3]); approve = parts[2] == "ok"
+        with payment_lock:
+            with dbopen() as db:
+                row = db.execute("SELECT * FROM payment_requests WHERE id=?", (request_id,)).fetchone()
+                if not row or row["status"] != "pending":
+                    bot.answer_callback_query(call.id, "Request is no longer pending.", show_alert=True); return
+                if approve:
+                    expiry = extend_subscription(int(row["user_id"]), int(row["days"]), db=db)
+                    cur = db.execute("UPDATE payment_requests SET status='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND status='pending'",
+                                      (now().isoformat(),owner_id,request_id))
+                else:
+                    expiry = None
+                    cur = db.execute("UPDATE payment_requests SET status='rejected',reviewed_at=?,reviewed_by=?,reason=? WHERE id=? AND status='pending'",
+                                      (now().isoformat(),owner_id,"Rejected from admin dashboard",request_id))
+                if cur.rowcount != 1:
+                    bot.answer_callback_query(call.id, "Request changed; refresh the queue.", show_alert=True); return
+        audit(owner_id, "payment_approved" if approve else "payment_rejected",
+              "request=%s; user=%s" % (request_id,row["user_id"]))
+        try:
+            if approve:
+                bot.send_message(row["user_id"], "✅ Payment approved. Subscription extended by %s days.\\nExpiry: %s" % (row["days"],expiry[:10]))
+            else:
+                bot.send_message(row["user_id"], "❌ Payment request #%s was rejected. Contact support if you need help." % request_id)
+        except Exception: pass
+        # Re-render the queue with a fresh snapshot.
+        class _Call: pass
+        proxy = _Call(); proxy.from_user=call.from_user; proxy.id=call.id; proxy.message=call.message
+        dashboard_payments(proxy)
+
+    def dashboard_audit(call):
+        if not _dash_owner(call): return
+        with dbopen() as db:
+            rows=db.execute("SELECT actor,action,detail,created_at FROM audit ORDER BY id DESC LIMIT 15").fetchall()
+        body="🧾 RECENT AUDIT EVENTS\\n\\n"+("\\n\\n".join("%s · %s\\n%s\\n%s"%(r["created_at"][:16],r["actor"],r["action"],r["detail"][:140]) for r in rows) or "No audit events yet.")
+        markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        _dash_show(call,body,markup)
+
+    def dashboard_schedules(call):
+        if not _dash_owner(call): return
+        with dbopen() as db:
+            rows=db.execute("SELECT id,run_at,status,body FROM schedules ORDER BY id DESC LIMIT 15").fetchall()
+        markup=types.InlineKeyboardMarkup()
+        for row in rows:
+            if row["status"] == "pending":
+                markup.row(types.InlineKeyboardButton("✖ Cancel #%s"%row["id"],callback_data="addon_schedule_cancel_%s"%row["id"]))
+        markup.add(types.InlineKeyboardButton("➕ Schedule Broadcast",callback_data="addon_schedule_add"),
+                   types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        body="🗓 SCHEDULED BROADCASTS\\n\\n"+("\\n\\n".join("#%s · %s · %s\\n%s"%(r["id"],r["status"],r["run_at"],r["body"][:120]) for r in rows) or "No scheduled broadcasts.")
+        _dash_show(call,body,markup)
+
+    def dashboard_schedule_cancel(call):
+        if not _dash_owner(call): return
+        p=call.data.rsplit("_",1)
+        if len(p)!=2 or not p[1].isdigit():
+            bot.answer_callback_query(call.id,"Invalid schedule ID.",show_alert=True); return
+        with dbopen() as db:
+            cur=db.execute("UPDATE schedules SET status='cancelled' WHERE id=? AND status='pending'",(int(p[1]),))
+        audit(owner_id,"schedule_cancelled",p[1]) if cur.rowcount else None
+        dashboard_schedules(call)
+        bot.send_message(call.message.chat.id, "Schedule cancelled." if cur.rowcount else "Pending schedule not found.")
+
+    def dashboard_schedule_add(call):
+        if not _dash_owner(call): return
+        bot.answer_callback_query(call.id)
+        prompt=bot.send_message(call.message.chat.id,"Send: YYYY-MM-DD HH:MM | announcement\\nUse server local time. /cancel to abort.")
+        def receive(message):
+            raw=(message.text or "").strip()
+            if raw.lower()=="/cancel": bot.reply_to(message,"Schedule creation cancelled."); return
+            left,sep,body=raw.partition("|")
+            try:
+                when=datetime.strptime(left.strip(),"%Y-%m-%d %H:%M").replace(tzinfo=now().tzinfo)
+                if not sep or not body.strip() or when <= now(): raise ValueError()
+                with dbopen() as db: db.execute("INSERT INTO schedules(run_at,body,status,created_at) VALUES(?,?,'pending',?)",(when.isoformat(),body.strip()[:3500],now().isoformat()))
+                audit(owner_id,"broadcast_scheduled",when.isoformat())
+                bot.reply_to(message,"✅ Broadcast scheduled for %s."%when.strftime("%Y-%m-%d %H:%M"))
+            except Exception:
+                bot.reply_to(message,"Invalid format or time is in the past. Send YYYY-MM-DD HH:MM | announcement, or /cancel.")
+        bot.register_next_step_handler(prompt,receive)
+
+    def dashboard_webhooks(call):
+        if not _dash_owner(call): return
+        with dbopen() as db: rows=db.execute("SELECT id,url,enabled,created_at FROM webhooks ORDER BY id DESC LIMIT 15").fetchall()
+        markup=types.InlineKeyboardMarkup()
+        for row in rows:
+            markup.row(types.InlineKeyboardButton("🗑 Delete #%s"%row["id"],callback_data="addon_webhook_delete_%s"%row["id"]))
+        markup.row(types.InlineKeyboardButton("➕ Add Webhook",callback_data="addon_webhook_add"),
+                   types.InlineKeyboardButton("🧪 Test Webhooks",callback_data="addon_webhook_test"))
+        markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        body="🔗 WEBHOOK ENDPOINTS\\n\\n"+("\\n".join("#%s · %s\\n%s"%(r["id"],"enabled" if r["enabled"] else "disabled",r["url"][:170]) for r in rows) or "No webhooks configured.")
+        _dash_show(call,body,markup)
+
+    def dashboard_webhook_delete(call):
+        if not _dash_owner(call): return
+        p=call.data.rsplit("_",1)
+        if len(p)!=2 or not p[1].isdigit(): bot.answer_callback_query(call.id,"Invalid ID.",show_alert=True); return
+        with dbopen() as db: cur=db.execute("DELETE FROM webhooks WHERE id=?",(int(p[1]),))
+        if cur.rowcount: audit(owner_id,"webhook_deleted",p[1])
+        dashboard_webhooks(call)
+        bot.send_message(call.message.chat.id, "Webhook deleted." if cur.rowcount else "Webhook not found.")
+
+    def dashboard_webhook_add(call):
+        if not _dash_owner(call): return
+        bot.answer_callback_query(call.id)
+        prompt=bot.send_message(call.message.chat.id,"Send a public HTTPS webhook URL. /cancel to abort.")
+        def receive(message):
+            url=(message.text or "").strip()
+            if url.lower()=="/cancel": bot.reply_to(message,"Cancelled."); return
+            if not safe_url(url): bot.reply_to(message,"Only public HTTPS webhook URLs are accepted."); return
+            try:
+                with dbopen() as db: db.execute("INSERT INTO webhooks(url,created_at) VALUES(?,?)",(url,now().isoformat()))
+                audit(owner_id,"webhook_added",url[:250]); bot.reply_to(message,"✅ Webhook saved.")
+            except sqlite3.IntegrityError: bot.reply_to(message,"Webhook already exists.")
+        bot.register_next_step_handler(prompt,receive)
+
+    def dashboard_webhook_test(call):
+        if not _dash_owner(call): return
+        bot.answer_callback_query(call.id,"Sending test event…")
+        send_webhooks("test",{"actor":owner_id,"at":now().isoformat()})
+        bot.send_message(call.message.chat.id,"Webhook test event sent. Check endpoint responses in the bot logs.")
+
+    def dashboard_coupons(call):
+        if not _dash_owner(call): return
+        with dbopen() as db: rows=db.execute("SELECT code,days,max_uses,uses,expires_at FROM coupons ORDER BY code LIMIT 20").fetchall()
+        markup=types.InlineKeyboardMarkup()
+        for row in rows:
+            markup.row(types.InlineKeyboardButton("🗑 Delete %s"%row["code"][:18],callback_data="addon_coupon_delete_"+row["code"]))
+        markup.row(types.InlineKeyboardButton("➕ Create Coupon",callback_data="addon_coupon_add"),
+                   types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        body="🎟 COUPONS\\n\\n"+("\\n".join("%s · %s days · %s/%s uses · expires %s"%(r["code"],r["days"],r["uses"],r["max_uses"] or "∞",(r["expires_at"] or "never")[:10]) for r in rows) or "No coupons configured.")
+        _dash_show(call,body,markup)
+
+    def dashboard_coupon_delete(call):
+        if not _dash_owner(call): return
+        code=call.data[len("addon_coupon_delete_"):]
+        with dbopen() as db: cur=db.execute("DELETE FROM coupons WHERE code=?",(code,))
+        if cur.rowcount: audit(owner_id,"coupon_deleted",code)
+        dashboard_coupons(call)
+        bot.send_message(call.message.chat.id, "Coupon deleted." if cur.rowcount else "Coupon not found.")
+
+    def dashboard_coupon_add(call):
+        if not _dash_owner(call): return
+        bot.answer_callback_query(call.id)
+        prompt=bot.send_message(call.message.chat.id,"Send: CODE DAYS [MAX_USES] [YYYY-MM-DD]\\nExample: WELCOME30 30 100 2027-12-31\\n/cancel to abort.")
+        def receive(message):
+            raw=(message.text or "").strip()
+            if raw.lower()=="/cancel": bot.reply_to(message,"Cancelled."); return
+            p=raw.split()
+            if len(p) not in (2,3,4) or not p[1].isdigit() or (len(p)>=3 and not p[2].isdigit()):
+                bot.reply_to(message,"Invalid format. Use CODE DAYS [MAX_USES] [YYYY-MM-DD]."); return
+            code=re.sub(r"[^A-Z0-9_-]","",p[0].upper())[:32]; days=int(p[1]); uses=int(p[2]) if len(p)>=3 else 0
+            expires=None
+            try:
+                if len(p)==4: expires=datetime.strptime(p[3],"%Y-%m-%d").replace(tzinfo=now().tzinfo).isoformat()
+                if not code or not 1<=days<=3650 or uses<0: raise ValueError()
+                with dbopen() as db: db.execute("INSERT INTO coupons(code,days,max_uses,created_at,expires_at) VALUES(?,?,?,?,?)",(code,days,uses,now().isoformat(),expires))
+                audit(owner_id,"coupon_created",code); bot.reply_to(message,"✅ Coupon %s created."%code)
+            except sqlite3.IntegrityError: bot.reply_to(message,"That coupon code already exists.")
+            except Exception: bot.reply_to(message,"Invalid days, uses, or expiry date.")
+        bot.register_next_step_handler(prompt,receive)
+
+    def dashboard_tickets(call):
+        if not _dash_owner(call): return
+        with dbopen() as db: rows=db.execute("SELECT id,user_id,body,created_at FROM tickets WHERE status='open' ORDER BY id DESC LIMIT 12").fetchall()
+        markup=types.InlineKeyboardMarkup()
+        for row in rows:
+            markup.row(types.InlineKeyboardButton("✉ Reply #%s"%row["id"],callback_data="addon_ticket_reply_%s"%row["id"]),
+                       types.InlineKeyboardButton("✔ Close #%s"%row["id"],callback_data="addon_ticket_close_%s"%row["id"]))
+        markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        body="🎫 OPEN SUPPORT TICKETS\\n\\n"+("\\n\\n".join("#%s · User %s · %s\\n%s"%(r["id"],r["user_id"],r["created_at"][:16],r["body"][:220]) for r in rows) or "No open tickets.")
+        _dash_show(call,body,markup)
+
+    def dashboard_ticket_action(call):
+        if not _dash_owner(call): return
+        prefix="addon_ticket_reply_" if call.data.startswith("addon_ticket_reply_") else "addon_ticket_close_"
+        raw=call.data[len(prefix):]
+        if not raw.isdigit(): bot.answer_callback_query(call.id,"Invalid ticket.",show_alert=True); return
+        ticket_id=int(raw)
+        if prefix.endswith("close_"):
+            with dbopen() as db: cur=db.execute("UPDATE tickets SET status='closed',updated_at=? WHERE id=? AND status='open'",(now().isoformat(),ticket_id))
+            if cur.rowcount: audit(owner_id,"ticket_closed",str(ticket_id))
+            dashboard_tickets(call)
+            bot.send_message(call.message.chat.id, "Ticket closed." if cur.rowcount else "Open ticket not found.")
+            return
+        with dbopen() as db: row=db.execute("SELECT user_id,status FROM tickets WHERE id=?",(ticket_id,)).fetchone()
+        if not row or row["status"]!="open": bot.answer_callback_query(call.id,"Open ticket not found.",show_alert=True); return
+        bot.answer_callback_query(call.id)
+        prompt=bot.send_message(call.message.chat.id,"Send your reply for ticket #%s. /cancel to abort."%ticket_id)
+        def receive(message):
+            body=(message.text or "").strip()
+            if body.lower()=="/cancel": bot.reply_to(message,"Reply cancelled."); return
+            try:
+                bot.send_message(row["user_id"],"Support reply for ticket #%s:\\n\\n%s"%(ticket_id,body[:3000]))
+                audit(owner_id,"ticket_replied",str(ticket_id)); bot.reply_to(message,"✅ Reply delivered.")
+            except Exception as exc: bot.reply_to(message,"Delivery failed: %s"%str(exc)[:160])
+        bot.register_next_step_handler(prompt,receive)
+
+    def dashboard_github_status(call):
+        if not _dash_owner(call): return
+        ok,detail=github_repo_ready()
+        text_body="🐙 GITHUB BACKUP STATUS\\n\\nRepository: %s\\nToken: %s\\n\\n%s"%(
+            os.environ.get("GITHUB_REPOSITORY","not configured"),
+            "configured" if os.environ.get("GITHUB_TOKEN") else "missing",
+            str(detail)[:700] if not ok else "Connection and repository access are ready.")
+        markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("☁️ Upload Database Backup",callback_data="addon_github_backup"),
+                                                 types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        _dash_show(call,text_body,markup)
+
+    def dashboard_github_backup(call):
+        if not _dash_owner(call): return
+        if not os.path.exists(database_path):
+            bot.answer_callback_query(call.id,"Database not found.",show_alert=True); return
+        ok,detail=github_repo_ready()
+        if not ok:
+            bot.answer_callback_query(call.id,str(detail)[:180],show_alert=True); return
+        bot.answer_callback_query(call.id,"Creating backup…")
+        # Reuse the same private-repository API configuration as /githubbackup.
+        fd,path=tempfile.mkstemp(prefix="aadixhost-dashboard-",suffix=".sqlite3"); os.close(fd)
+        try:
+            src=sqlite3.connect(database_path); dst=sqlite3.connect(path)
+            try: src.backup(dst)
+            finally: dst.close(); src.close()
+            with open(path,"rb") as fh: encoded=base64.b64encode(fh.read()).decode("ascii")
+            filename="backups/aadixhost-%s.sqlite3"%now().strftime("%Y%m%d-%H%M%S")
+            response=requests.put(github_api+"/repos/"+github_repo+"/contents/"+filename,
+                                  headers=github_headers(),json={"message":"AadiXHost dashboard database backup","content":encoded},
+                                  timeout=(10,60))
+            if response.status_code not in (200,201):
+                bot.send_message(call.message.chat.id,"GitHub backup failed (HTTP %s)."%response.status_code); return
+            audit(owner_id,"github_backup_created",filename)
+            bot.send_message(call.message.chat.id,"✅ Database backup uploaded to private repository: %s"%filename)
+        except Exception as exc:
+            logger.exception("Dashboard GitHub backup failed")
+            bot.send_message(call.message.chat.id,"Backup failed: %s"%str(exc)[:180])
+        finally:
+            try: os.remove(path)
+            except OSError: pass
+
+    def dashboard_export(call):
+        if not _dash_owner(call): return
+        markup=types.InlineKeyboardMarkup(row_width=2)
+        for kind in ("users","projects","payments","audit"):
+            markup.add(types.InlineKeyboardButton("📤 Export "+kind.title(),callback_data="addon_export_"+kind))
+        markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
+        _dash_show(call,"📤 DATA EXPORT\\nChoose which CSV you want to download.",markup)
+
+    def dashboard_export_file(call):
+        if not _dash_owner(call): return
+        kind=call.data.rsplit("_",1)[-1]
+        queries={
+            "users":("SELECT user_id,join_date,last_seen FROM active_users ORDER BY user_id",["user_id","join_date","last_seen"]),
+            "projects":("SELECT user_id,project_name,main_file,file_type FROM user_files ORDER BY user_id,project_name",["user_id","project_name","main_file","file_type"]),
+            "payments":("SELECT id,user_id,days,amount,method,reference,status,created_at,reviewed_at,reviewed_by,reason FROM payment_requests ORDER BY id",["id","user_id","days","amount","method","reference","status","created_at","reviewed_at","reviewed_by","reason"]),
+            "audit":("SELECT id,actor,action,detail,created_at FROM audit ORDER BY id",["id","actor","action","detail","created_at"])
+        }
+        if kind not in queries: bot.answer_callback_query(call.id,"Unknown export.",show_alert=True); return
+        query,headers=queries[kind]
+        with dbopen() as db: rows=db.execute(query).fetchall()
+        stream=io.StringIO(); writer=csv.writer(stream); writer.writerow(headers); writer.writerows([tuple(r) for r in rows])
+        payload=io.BytesIO(stream.getvalue().encode("utf-8-sig")); payload.name="aadixhost-%s.csv"%kind
+        bot.answer_callback_query(call.id,"Preparing CSV…")
+        bot.send_document(call.message.chat.id,payload,caption="AadiXHost %s export · %s rows"%(kind,len(rows)))
+        audit(owner_id,"data_exported","%s:%s"%(kind,len(rows)))
+
+    def dashboard_addon_dispatch(call):
+        routes={
+            "dash_payments":dashboard_payments,"dash_audit":dashboard_audit,
+            "dash_scheduler":dashboard_schedules,"dash_webhooks":dashboard_webhooks,
+            "dash_coupons":dashboard_coupons,"dash_tickets":dashboard_tickets,
+            "dash_github":dashboard_github_status,"dash_export":dashboard_export
+        }
+        return routes
+
+    def dashboard_callback_dispatch(call):
+        data=call.data
+        if data.startswith("addon_pay_ok_") or data.startswith("addon_pay_no_"): return dashboard_payment_decision(call)
+        if data.startswith("addon_schedule_cancel_"): return dashboard_schedule_cancel(call)
+        if data=="addon_schedule_add": return dashboard_schedule_add(call)
+        if data.startswith("addon_webhook_delete_"): return dashboard_webhook_delete(call)
+        if data=="addon_webhook_add": return dashboard_webhook_add(call)
+        if data=="addon_webhook_test": return dashboard_webhook_test(call)
+        if data.startswith("addon_coupon_delete_"): return dashboard_coupon_delete(call)
+        if data=="addon_coupon_add": return dashboard_coupon_add(call)
+        if data.startswith("addon_ticket_reply_") or data.startswith("addon_ticket_close_"): return dashboard_ticket_action(call)
+        if data=="addon_github_backup": return dashboard_github_backup(call)
+        if data.startswith("addon_export_"): return dashboard_export_file(call)
+        return False
+
     threading.Thread(target=scheduler_loop,name="aadixhost-addon-scheduler",daemon=True).start()
     logger.info("AadiXHost add-ons registered: tickets, coupons, payments, wallet, referrals, scheduler, webhooks, GitHub tools, audit, stats, backup")
-    return {"process_referral_start": process_referral_start, "owner": owner}
+    return {"process_referral_start": process_referral_start, "owner": owner, "dashboard_routes": dashboard_addon_dispatch(), "dashboard_dispatch": dashboard_callback_dispatch}
