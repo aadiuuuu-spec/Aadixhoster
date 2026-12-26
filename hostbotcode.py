@@ -18,6 +18,7 @@ import sys
 import venv
 import atexit
 import requests
+import hashlib
 
 # --- Flask Keep Alive ---
 import socket as _socket
@@ -175,6 +176,7 @@ pending_modules = {}         # {user_id: {module_name: package_name}}
 # Holds in-progress upload state while asking user for project name / main file
 # {user_id: {'file_content': bytes, 'file_name': str, 'file_ext': str, 'project_name': str|None}}
 pending_file_uploads = {}
+pending_project_callback_map = {}  # short callback token -> (user_id, project_name)
 bot_locked = False
 force_join_channels = []  # list of channels users must join before using the bot
 
@@ -2007,8 +2009,10 @@ def _dashboard_project_queue(call):
                           reply_markup=markup, parse_mode="Markdown")
     for uid, project_name, created_at in rows:
         row_markup = types.InlineKeyboardMarkup()
-        row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s_%s" % (uid, project_name)),
-                       _inline_button("❌ Reject Project", callback_data="pr_%s_%s" % (uid, project_name)))
+        token = hashlib.sha1(("%s:%s:%s" % (uid, project_name, time.time_ns())).encode("utf-8")).hexdigest()[:12]
+        pending_project_callback_map[token] = (int(uid), project_name)
+        row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s" % token),
+                       _inline_button("❌ Reject Project", callback_data="pr_%s" % token))
         bot.send_message(call.message.chat.id, "User: %s\\nProject: %s\\nSubmitted: %s\\nStatus: PENDING" %
                          (uid, project_name, (created_at or "")[:16]), reply_markup=row_markup)
 
@@ -2183,7 +2187,7 @@ def _show_dashboard_section(call, section):
     if user_id != OWNER_ID:
         buttons = [(label, callback) for label, callback in buttons
                    if callback not in owner_only]
-        if section == "advanced":
+        if section in {"advanced", "security"}:
             bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
             return
     markup = types.InlineKeyboardMarkup(row_width=2)
@@ -5180,8 +5184,16 @@ def process_user_access_callback(call, approved):
 
 def process_project_access_callback(call, approved):
     try:
-        _, uid_text, project_name = call.data.split("_", 2)
-        uid = int(uid_text)
+        parts = call.data.split("_", 2)
+        if len(parts) == 2:
+            target = pending_project_callback_map.pop(parts[1], None)
+            if not target:
+                bot.answer_callback_query(call.id, "This review button expired. Reopen the project queue.", show_alert=True)
+                return
+            uid, project_name = target
+        else:
+            _, uid_text, project_name = parts
+            uid = int(uid_text)
         if get_user_access_status(uid) != "approved":
             bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
             return
