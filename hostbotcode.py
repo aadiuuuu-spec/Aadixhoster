@@ -2163,12 +2163,6 @@ def handle_py_file(file_path, script_owner_id, user_folder, file_name, message, 
 # ============================================================
 def _logic_send_welcome(message):
     user_id = message.from_user.id
-    try:
-        _referral_processor = ADDON_HANDLERS.get("process_referral_start")
-        if _referral_processor:
-            _referral_processor(message)
-    except Exception:
-        logger.exception("Referral start processing failed")
     chat_id = message.chat.id
     user_name = message.from_user.first_name
     user_username = message.from_user.username
@@ -2185,6 +2179,12 @@ def _logic_send_welcome(message):
         bot.send_message(chat_id, "🔒 *Bot Temporarily Locked*\n\nThe admin has disabled the bot. Please try again later.", parse_mode='Markdown')
         return
 
+    try:
+        _referral_processor = ADDON_HANDLERS.get("process_referral_start")
+        if _referral_processor:
+            _referral_processor(message)
+    except Exception:
+        logger.exception("Referral start processing failed")
     # Re-register users who exist in DB (have files) but not in active_users in memory
     # This happens when the bot is restarted without persistent state in memory
     if user_id not in active_users:
