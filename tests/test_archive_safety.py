@@ -1,6 +1,8 @@
+import io
 import os
 import tempfile
 import unittest
+import warnings
 import zipfile
 
 from archive_safety import safe_extract_zip
@@ -8,7 +10,7 @@ from archive_safety import safe_extract_zip
 
 class SafeZipExtractionTests(unittest.TestCase):
     def _archive(self, entries):
-        stream = tempfile.SpooledTemporaryFile()
+        stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, content in entries:
                 archive.writestr(name, content)
@@ -41,9 +43,11 @@ class SafeZipExtractionTests(unittest.TestCase):
     def test_rejects_duplicate_entries(self):
         stream = self._archive([("same.txt", "one"), ("same.txt", "two")])
         with tempfile.TemporaryDirectory() as root:
-            with zipfile.ZipFile(stream) as archive:
-                with self.assertRaises(zipfile.BadZipFile):
-                    safe_extract_zip(archive, root)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(stream) as archive:
+                    with self.assertRaises(zipfile.BadZipFile):
+                        safe_extract_zip(archive, root)
 
     def test_flattens_a_single_wrapping_project_folder(self):
         from archive_safety import flatten_single_root_directory
@@ -54,6 +58,19 @@ class SafeZipExtractionTests(unittest.TestCase):
             self.assertTrue(flatten_single_root_directory(root))
             self.assertTrue(os.path.isfile(os.path.join(root, "main.py")))
             self.assertFalse(os.path.exists(os.path.join(root, "my-project")))
+
+    def test_rejects_symbolic_links(self):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            info = zipfile.ZipInfo("link")
+            info.create_system = 3
+            info.external_attr = (0o120777 << 16)
+            archive.writestr(info, "target.txt")
+        stream.seek(0)
+        with tempfile.TemporaryDirectory() as root:
+            with zipfile.ZipFile(stream) as archive:
+                with self.assertRaises(zipfile.BadZipFile):
+                    safe_extract_zip(archive, root)
 
     def test_rejects_too_many_files(self):
         from archive_safety import MAX_FILES
