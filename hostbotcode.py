@@ -2870,7 +2870,6 @@ def setup_command_menu():
         types.BotCommand('plan_set',         '➕ Assign a user plan'),
         types.BotCommand('plan_extend',      '⏳ Extend a user plan'),
         types.BotCommand('plan_clear',       '🗑️ Clear a user plan'),
-        types.BotCommand('plan_status',      '🔎 Check a user plan'),
         types.BotCommand('analyticsx',       '📈 Advanced admin analytics'),
         types.BotCommand('monitorx',         '🖥️ System resource monitor'),
         types.BotCommand('featuresx',        '🎚️ View feature flags'),
