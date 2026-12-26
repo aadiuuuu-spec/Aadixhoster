@@ -466,6 +466,29 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             pass
         bot.reply_to(message,"Payment request #%s submitted for manual verification. No subscription is activated until the owner approves it." % request_id)
 
+    @bot.message_handler(commands=["paymentstatus"])
+    def paymentstatus_cmd(message):
+        with dbopen() as db:
+            rows = db.execute("SELECT id,days,amount,method,status,created_at,reason FROM payment_requests WHERE user_id=? ORDER BY id DESC LIMIT 8",
+                              (message.from_user.id,)).fetchall()
+        if not rows:
+            bot.reply_to(message, "You have no payment requests yet.")
+            return
+        bot.reply_to(message, "\n\n".join("#%s | %s | %.2f | %s days\n%s · %s%s" %
+            (r["id"],r["status"],r["amount"],r["days"],r["method"],r["created_at"][:16],
+             ("\nReason: " + r["reason"]) if r["reason"] else "") for r in rows))
+
+    @bot.message_handler(commands=["wallethistory"])
+    def wallethistory_cmd(message):
+        with dbopen() as db:
+            rows = db.execute("SELECT amount,kind,note,created_at FROM wallet_ledger WHERE user_id=? ORDER BY id DESC LIMIT 10",
+                              (message.from_user.id,)).fetchall()
+        if not rows:
+            bot.reply_to(message, "No wallet transactions yet.")
+            return
+        bot.reply_to(message, "\n".join("%+.2f | %s | %s | %s" %
+            (r["amount"],r["kind"],r["created_at"][:16],r["note"][:100]) for r in rows))
+
     @bot.message_handler(commands=["payments"])
     def payments_cmd(message):
         if not owner(message):
