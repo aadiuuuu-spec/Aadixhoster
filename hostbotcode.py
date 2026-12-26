@@ -1913,6 +1913,8 @@ def create_admin_dashboard(user_id):
         markup.row(_inline_button("🧩 Features & Integrations", callback_data="dash_advanced"),
                    _inline_button("👑 Admin Accounts", callback_data="admin_panel"))
     if user_id == OWNER_ID:
+        markup.row(_inline_button("👥 Pending Users", callback_data="dash_userqueue"),
+                   _inline_button("📦 Pending Projects", callback_data="dash_projectqueue"))
         markup.row(_inline_button("➕ Wallet Credit", callback_data="dash_wallet_credit"),
                    _inline_button("➖ Wallet Debit", callback_data="dash_wallet_debit"))
         markup.row(_inline_button("💳 Wallet Management", callback_data="dash_wallet"))
@@ -1955,6 +1957,60 @@ def _dashboard_home_callback(call):
         logger.exception("Unexpected dashboard home error")
         try: bot.answer_callback_query(call.id, "Could not open dashboard. Please try again.", show_alert=True)
         except Exception: pass
+
+
+def _dashboard_user_queue(call):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute(
+                "SELECT user_id,created_at FROM user_access_approvals WHERE status='pending' ORDER BY created_at LIMIT 40"
+            ).fetchall()
+        finally:
+            conn.close()
+    bot.answer_callback_query(call.id)
+    markup = types.InlineKeyboardMarkup()
+    markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
+    bot.edit_message_text("👥 *Pending User Approvals*\\nWaiting: %s\\n\\nEach approved user must still have each project approved separately." % len(rows),
+                          call.message.chat.id, call.message.message_id,
+                          reply_markup=markup, parse_mode="Markdown")
+    for uid, created_at in rows:
+        row_markup = types.InlineKeyboardMarkup()
+        row_markup.row(_inline_button("✅ Approve", callback_data="ua_%s" % uid),
+                       _inline_button("❌ Reject", callback_data="ur_%s" % uid))
+        bot.send_message(call.message.chat.id, "User: %s\\nSubmitted: %s\\nStatus: PENDING" %
+                         (uid, (created_at or "")[:16]), reply_markup=row_markup)
+
+
+def _dashboard_project_queue(call):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute(
+                "SELECT p.user_id,p.project_name,p.created_at FROM project_access_approvals p "
+                "JOIN user_files f ON f.user_id=p.user_id AND f.project_name=p.project_name "
+                "WHERE p.status='pending' ORDER BY p.created_at LIMIT 40"
+            ).fetchall()
+        finally:
+            conn.close()
+    bot.answer_callback_query(call.id)
+    markup = types.InlineKeyboardMarkup()
+    markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
+    bot.edit_message_text("📦 *Pending Project Approvals*\\nWaiting: %s\\n\\nA project can run only after its owner account and this project are approved." % len(rows),
+                          call.message.chat.id, call.message.message_id,
+                          reply_markup=markup, parse_mode="Markdown")
+    for uid, project_name, created_at in rows:
+        row_markup = types.InlineKeyboardMarkup()
+        row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s_%s" % (uid, project_name)),
+                       _inline_button("❌ Reject Project", callback_data="pr_%s_%s" % (uid, project_name)))
+        bot.send_message(call.message.chat.id, "User: %s\\nProject: %s\\nSubmitted: %s\\nStatus: PENDING" %
+                         (uid, project_name, (created_at or "")[:16]), reply_markup=row_markup)
 
 
 def _show_wallet_dashboard(call):
@@ -3666,8 +3722,8 @@ def handle_callbacks(call):
         elif data == 'dash_wallet_history': owner_required_callback(call, _dashboard_wallet_history_prompt)
         elif data in {'dash_users','dash_projects','dash_operations','dash_finance','dash_analytics','dash_security','dash_advanced'}:
             admin_required_callback(call, lambda c, section=data[5:]: _show_dashboard_section(c, section))
-        elif data == 'dash_userqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /userqueue to review pending user access."))
-        elif data == 'dash_projectqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /projectqueue to review saved project approvals."))
+        elif data == 'dash_userqueue': owner_required_callback(call, _dashboard_user_queue)
+        elif data == 'dash_projectqueue': owner_required_callback(call, _dashboard_project_queue)
         elif data == 'dash_payments': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /payments to review manual payment requests."))
         elif data == 'dash_wallet': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Wallet actions: /walletcredit USER_ID AMOUNT and /walletdebit USER_ID AMOUNT."))
         elif data == 'dash_analyticsx': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /analyticsx [DAYS] for advanced analytics."))
