@@ -2723,7 +2723,7 @@ def _logic_help(message):
         "──────────────────────\n"
         "Owner wallet: `/walletcredit USER_ID AMOUNT` · `/walletdebit USER_ID AMOUNT`\n"
         "──────────────────────\n"
-        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`, `/admin2fa CODE`, `/admin2fa_logout`, `/admin2fa_status`\n\n"
+        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`, `/admin2fa CODE`, `/admin2fa_logout`, `/admin2fa_status, `/plansx`, `/plan_set`, `/plan_extend`, `/plan_clear`, `/plan_status`, `/analyticsx`, `/monitorx`, `/featuresx`, `/feature_set`, `/theme_set`, `/template_list`, `/template_set`, `/exportx`, `/janitorx`, `/tunnels`"\n\n"
         "──────────────────────\n"
         "📁 *Supported Formats*\n\n"
         "🐍 `.py` — Python scripts\n"
@@ -2823,6 +2823,11 @@ def setup_command_menu():
         types.BotCommand('ticket',         '🎫 Contact support'),
         types.BotCommand('redeem',         '🎟️ Redeem a coupon'),
         types.BotCommand('scanproject',    '🔎 Scan your project files'),
+        types.BotCommand('tunnel_start',   '🌐 Start a Cloudflare tunnel'),
+        types.BotCommand('tunnel_stop',    '🛑 Stop your Cloudflare tunnel'),
+        types.BotCommand('tunnels',        '🔗 View your tunnel links'),
+        types.BotCommand('plan_status',   '💎 View your hosting plan'),
+        types.BotCommand('theme',         '🎨 Choose your panel theme'),
     ]
 
     # ------------------------------------------------------------------
@@ -2857,6 +2862,20 @@ def setup_command_menu():
         types.BotCommand('admin2fa_status',  '🔐 Check owner add-on 2FA status'),
         types.BotCommand('statsx',           '📊 Extended hosting statistics'),
         types.BotCommand('backupx',          '💾 Download database backup'),
+        types.BotCommand('plansx',           '💎 View plan catalogue'),
+        types.BotCommand('plan_set',         '➕ Assign a user plan'),
+        types.BotCommand('plan_extend',      '⏳ Extend a user plan'),
+        types.BotCommand('plan_clear',       '🗑️ Clear a user plan'),
+        types.BotCommand('plan_status',      '🔎 Check a user plan'),
+        types.BotCommand('analyticsx',       '📈 Advanced admin analytics'),
+        types.BotCommand('monitorx',         '🖥️ System resource monitor'),
+        types.BotCommand('featuresx',        '🎚️ View feature flags'),
+        types.BotCommand('feature_set',      '🔧 Toggle a feature flag'),
+        types.BotCommand('theme_set',        '🎨 Set global theme'),
+        types.BotCommand('template_list',    '📝 List message templates'),
+        types.BotCommand('template_set',     '✏️ Edit a message template'),
+        types.BotCommand('exportx',          '📤 Export admin data CSV'),
+        types.BotCommand('janitorx',         '🧹 Preview or run cleanup'),
     ]
 
     try:
@@ -4831,6 +4850,8 @@ if __name__ == '__main__':
                 f"🛡️ Admins: {len(admin_ids)} | 🚫 Banned: {len(banned_users)}\n" + "="*50)
     startup()
     ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger, user_subscriptions, active_users, UPLOAD_BOTS_DIR)
+    from hostpy_advanced import register_advanced
+    ADVANCED_HANDLERS = register_advanced(bot, OWNER_ID, DATABASE_PATH, UPLOAD_BOTS_DIR, bot_scripts, active_users, user_subscriptions, logger, ADDON_HANDLERS.get("owner"))
     keep_alive()
     setup_command_menu()
     logger.info("🚀 Starting polling...")
