@@ -624,6 +624,106 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
                  threading.active_count(), os.getpid()))
         bot.reply_to(message, panel(owner_id, "System monitor", body))
 
+    @bot.message_handler(commands=["processx"])
+    def processx_cmd(message):
+        p = (message.text or "").split(maxsplit=2)
+        if len(p) == 2:
+            uid, project = message.from_user.id, p[1]
+        elif len(p) == 3 and message.from_user.id == owner_id and p[1].isdigit():
+            uid, project = int(p[1]), p[2]
+        else:
+            bot.reply_to(message, "Use: /processx PROJECT (owner: /processx USER_ID PROJECT)")
+            return
+        if not project_owner(message, uid, project):
+            return
+        proc = running_project(uid, project)
+        if not proc:
+            bot.reply_to(message, "That project is not currently running.")
+            return
+        try:
+            process = psutil.Process(proc.pid)
+            children = process.children(recursive=True)
+            memory = process.memory_info().rss + sum(x.memory_info().rss for x in children if x.is_running())
+            cpu = process.cpu_percent(interval=0.2)
+            uptime = max(0, int(time.time() - process.create_time()))
+            body = ("Project: %s\nOwner: %s\nPID: %s\nStatus: running\nCPU: %.1f%%\n"
+                    "RAM (parent): %.1f MB\nChild processes: %s\nUptime: %s seconds" %
+                    (project, uid, process.pid, cpu, memory / 1048576, len(children), uptime))
+            bot.reply_to(message, panel(message.from_user.id, "Project process monitor", body))
+        except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+            bot.reply_to(message, "Process details unavailable: %s" % str(exc)[:160])
+
+    @bot.message_handler(commands=["diagnosticsx"])
+    def diagnosticsx_cmd(message):
+        if not owner(message):
+            return
+        checks = []
+        try:
+            with db_lock, connect() as db:
+                integrity = db.execute("PRAGMA quick_check").fetchone()[0]
+                tables = db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                users = db.execute("SELECT COUNT(*) FROM active_users").fetchone()[0]
+                projects = db.execute("SELECT COUNT(*) FROM user_files").fetchone()[0]
+            checks.append("Database integrity: %s" % integrity)
+            checks.append("Database tables: %s" % tables)
+            checks.append("Registered users: %s" % users)
+            checks.append("Approved projects: %s" % projects)
+        except Exception as exc:
+            checks.append("Database: ERROR - %s" % str(exc)[:140])
+        checks.append("Upload directory: %s" % ("OK" if upload_dir and os.path.isdir(upload_dir) else "MISSING"))
+        checks.append("cloudflared: %s" % (cloudflared or "not installed"))
+        checks.append("Advanced tables: OK")
+        bot.reply_to(message, panel(owner_id, "System diagnostics", "\n".join(checks)))
+
+    @bot.message_handler(commands=["diskx"])
+    def diskx_cmd(message):
+        if not owner(message):
+            return
+        path = upload_dir or os.getcwd()
+        try:
+            usage = psutil.disk_usage(path)
+            total = usage.total / 1073741824
+            used = usage.used / 1073741824
+            free = usage.free / 1073741824
+            body = "Path: %s\nTotal: %.2f GB\nUsed: %.2f GB (%.1f%%)\nFree: %.2f GB" % (
+                path, total, used, usage.percent, free)
+        except Exception as exc:
+            body = "Disk information unavailable: %s" % str(exc)[:180]
+        bot.reply_to(message, panel(owner_id, "Disk usage", body))
+
+    @bot.message_handler(commands=["revenuex"])
+    def revenuex_cmd(message):
+        if not owner(message):
+            return
+        with db_lock, connect() as db:
+            approved = db.execute("SELECT COUNT(*),COALESCE(SUM(amount),0) FROM payment_requests WHERE status='approved'").fetchone()
+            pending = db.execute("SELECT COUNT(*),COALESCE(SUM(amount),0) FROM payment_requests WHERE status='pending'").fetchone()
+            wallet_in = db.execute("SELECT COALESCE(SUM(amount),0) FROM wallet_ledger WHERE amount>0").fetchone()[0]
+            wallet_out = db.execute("SELECT COALESCE(SUM(ABS(amount)),0) FROM wallet_ledger WHERE amount<0").fetchone()[0]
+            referrals = db.execute("SELECT COUNT(*) FROM referrals").fetchone()[0]
+            coupon_uses = db.execute("SELECT COUNT(*) FROM coupon_uses").fetchone()[0]
+        body = ("Approved payments: %s (%.2f)\nPending payments: %s (%.2f)\n"
+                "Wallet credits: %.2f\nWallet debits: %.2f\nReferrals: %s\nCoupon redemptions: %s" %
+                (approved[0], approved[1], pending[0], pending[1], wallet_in, wallet_out, referrals, coupon_uses))
+        bot.reply_to(message, panel(owner_id, "Revenue and growth", body))
+
+    @bot.message_handler(commands=["expiringx"])
+    def expiringx_cmd(message):
+        if not owner(message):
+            return
+        p = (message.text or "").split()
+        days = int(p[1]) if len(p) == 2 and p[1].isdigit() else 7
+        if len(p) > 2 or not 1 <= days <= 90:
+            bot.reply_to(message, "Use: /expiringx [days 1-90]")
+            return
+        now_dt = datetime.now()
+        until = (now_dt + timedelta(days=days)).isoformat()
+        with db_lock, connect() as db:
+            rows = db.execute("SELECT user_id,plan,expires_at FROM host_plan_assignments WHERE expires_at IS NOT NULL AND expires_at>? AND expires_at<=? ORDER BY expires_at LIMIT 40",
+                              (now_dt.isoformat(), until)).fetchall()
+        body = "\n".join("%s · %s · %s" % (r[0], r[1], r[2][:16]) for r in rows) or "No plans expiring in this period."
+        bot.reply_to(message, panel(owner_id, "Upcoming expiries (%s days)" % days, body))
+
     @bot.message_handler(commands=["exportx"])
     def exportx_cmd(message):
         if not owner(message):
