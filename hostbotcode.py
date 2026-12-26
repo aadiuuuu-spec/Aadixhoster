@@ -2820,6 +2820,13 @@ def setup_command_menu():
         types.BotCommand('ping',           '🏓 Ping the bot'),
         types.BotCommand('manualinstall',  '📦 Install a Python / Node.js module'),
         types.BotCommand('myinfo',         '👤 View your profile, status & file usage'),
+        types.BotCommand('referral',       '🎁 Get your referral link'),
+        types.BotCommand('wallet',         '💳 View wallet balance'),
+        types.BotCommand('payrequest',     '🧾 Submit a payment reference'),
+        types.BotCommand('paymentstatus',  '📄 Check payment request status'),
+        types.BotCommand('wallethistory',  '📚 View wallet transactions'),
+        types.BotCommand('ticket',         '🎫 Contact support'),
+        types.BotCommand('redeem',         '🎟️ Redeem a coupon'),
     ]
 
     # ------------------------------------------------------------------
@@ -2834,6 +2841,17 @@ def setup_command_menu():
         types.BotCommand('usermanagement',  '👥 Ban / unban / inspect users'),
         types.BotCommand('channeladd',      '📢 Set / remove mandatory join channel'),
     ]
+    owner_extra_commands = [
+        types.BotCommand('tickets',          '🎫 Review support tickets'),
+        types.BotCommand('payments',         '💸 Review payment requests'),
+        types.BotCommand('schedule',         '🗓️ Schedule a broadcast'),
+        types.BotCommand('schedule_list',    '📋 View scheduled broadcasts'),
+        types.BotCommand('webhooks',         '🔗 Manage webhook endpoints'),
+        types.BotCommand('githubstatus',     '🐙 Check private GitHub backup'),
+        types.BotCommand('githubbackup',     '💾 Back up database to GitHub'),
+        types.BotCommand('statsx',           '📊 Extended hosting statistics'),
+        types.BotCommand('backupx',          '💾 Download database backup'),
+    ]
 
     try:
         # Set default scope for all users
@@ -2842,11 +2860,15 @@ def setup_command_menu():
     except Exception as e:
         logger.error(f"❌ Failed to set default command menu: {e}")
 
-    # Set extended menu for each admin individually
+    # Set the existing admin menu for admins; owner-only add-on commands
+    # are exposed only to OWNER_ID, matching their authorization checks.
     for admin_id in admin_ids:
         try:
+            commands_for_chat = user_commands + admin_extra_commands
+            if admin_id == OWNER_ID:
+                commands_for_chat += owner_extra_commands
             bot.set_my_commands(
-                user_commands + admin_extra_commands,
+                commands_for_chat,
                 scope=types.BotCommandScopeChat(chat_id=admin_id)
             )
             logger.info(f"✅ Extended command menu set for admin {admin_id}.")
