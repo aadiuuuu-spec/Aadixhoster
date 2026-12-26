@@ -2834,6 +2834,8 @@ def _logic_help(message):
         "🎫 `/ticket` — Contact support\n"
         "🎟️ `/redeem CODE` — Redeem a coupon\n"
         "🔎 `/scanproject PROJECT_NAME` — Scan your project files\n"
+        "👥 `/userqueue`, `/userapprove ID`, `/userreject ID [reason]`, `/useraccess ID` — review account access\n"
+        "📦 `/projectqueue` — review saved projects separately after user approval\n"
         "🌐 `/tunnel_start PROJECT PORT` — Publish your running web app\n"
         "🛑 `/tunnel_stop PROJECT` — Stop your project tunnel\n"
         "🔗 `/tunnels` — View your tunnel links\n"
@@ -3436,6 +3438,11 @@ def handle_callbacks(call):
         elif data.startswith('pending_user_'): admin_required_callback(call, pending_user_callback)
         elif data.startswith('chat_user_'): admin_required_callback(call, chat_user_callback)
         elif data.startswith('admin_user_files_'): admin_required_callback(call, admin_user_files_callback)
+        # Two-stage user/project access approvals
+        elif data.startswith('ua_'): owner_required_callback(call, lambda c: process_user_access_callback(c, True))
+        elif data.startswith('ur_'): owner_required_callback(call, lambda c: process_user_access_callback(c, False))
+        elif data.startswith('pa_'): owner_required_callback(call, lambda c: process_project_access_callback(c, True))
+        elif data.startswith('pr_'): owner_required_callback(call, lambda c: process_project_access_callback(c, False))
         # File Approval callbacks
         elif data.startswith('approve_file_'): owner_required_callback(call, process_approve_file)
         elif data.startswith('reject_file_'): owner_required_callback(call, process_reject_file)
@@ -4698,6 +4705,203 @@ def process_remove_user_limit(message):
         bot.reply_to(message, "⚠️ Invalid user ID. Must be a number.")
     except Exception as e:
         logger.error(f"Error removing limit: {e}"); bot.reply_to(message, f"❌ Error: {str(e)}")
+
+# ============================================================
+# --- Two-stage access approval: owner commands and callbacks ---
+# ============================================================
+def _owner_only_message(message):
+    if message.from_user.id != OWNER_ID:
+        bot.reply_to(message, "⚠️ Only the bot owner can review access.")
+        return False
+    return True
+
+def _stop_user_projects(user_id):
+    prefix = str(int(user_id)) + "_"
+    for key, process_info in list(bot_scripts.items()):
+        if str(key).startswith(prefix):
+            try:
+                kill_process_tree(process_info)
+            except Exception:
+                logger.exception("Could not stop rejected user's project %s", key)
+            bot_scripts.pop(key, None)
+
+@bot.message_handler(commands=["userqueue"])
+def userqueue_cmd(message):
+    if not _owner_only_message(message):
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute("""SELECT user_id,created_at FROM user_access_approvals
+                                   WHERE status='pending' ORDER BY created_at LIMIT 40""").fetchall()
+        finally:
+            conn.close()
+    if not rows:
+        bot.reply_to(message, "✅ No users are waiting for access approval.")
+        return
+    bot.reply_to(message, "👥 Pending user access approvals: %s" % len(rows))
+    for uid, created_at in rows:
+        markup = types.InlineKeyboardMarkup()
+        markup.row(
+            _inline_button("✅ Approve user", callback_data="ua_%s" % uid),
+            _inline_button("❌ Reject user", callback_data="ur_%s" % uid)
+        )
+        try:
+            bot.send_message(message.chat.id,
+                "👤 User ID: %s\nSubmitted: %s\nAccess: PENDING\n\nApprove the user first; each project still needs separate approval." %
+                (uid, (created_at or "")[:16]), reply_markup=markup)
+        except Exception:
+            logger.exception("Could not render user approval row for %s", uid)
+
+@bot.message_handler(commands=["userapprove"])
+def userapprove_cmd(message):
+    if not _owner_only_message(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        bot.reply_to(message, "Use: /userapprove USER_ID")
+        return
+    uid = int(parts[1])
+    set_user_access_status(uid, "approved", "Approved by owner", OWNER_ID)
+    try:
+        bot.send_message(uid, "✅ Your AadiXHost account access is approved. Each uploaded project still requires separate owner approval.")
+    except Exception:
+        pass
+    bot.reply_to(message, "✅ User %s approved. Project approvals remain separate." % uid)
+
+@bot.message_handler(commands=["userreject"])
+def userreject_cmd(message):
+    if not _owner_only_message(message):
+        return
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        bot.reply_to(message, "Use: /userreject USER_ID [reason]")
+        return
+    uid = int(parts[1])
+    reason = parts[2][:300] if len(parts) == 3 else "Access not approved"
+    set_user_access_status(uid, "rejected", reason, OWNER_ID)
+    _stop_user_projects(uid)
+    try:
+        bot.send_message(uid, "❌ Your AadiXHost access request was rejected. Reason: %s" % reason)
+    except Exception:
+        pass
+    bot.reply_to(message, "❌ User %s rejected. Any running projects were stopped." % uid)
+
+@bot.message_handler(commands=["useraccess"])
+def useraccess_cmd(message):
+    if not _owner_only_message(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(message, "Use: /useraccess USER_ID")
+        return
+    uid = int(parts[1])
+    status = get_user_access_status(uid)
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            projects = conn.execute("""SELECT project_name,status FROM project_access_approvals
+                                       WHERE user_id=? ORDER BY project_name""", (uid,)).fetchall()
+            reason_row = conn.execute("SELECT reason FROM user_access_approvals WHERE user_id=?", (uid,)).fetchone()
+        finally:
+            conn.close()
+    detail = "\n".join("• %s — %s" % (name, state.upper()) for name, state in projects) or "No project records."
+    bot.reply_to(message, "User: %s\nAccess: %s\nReason: %s\n\nProjects:\n%s" %
+                 (uid, status.upper(), (reason_row[0] if reason_row and reason_row[0] else "—"), detail))
+
+@bot.message_handler(commands=["projectqueue"])
+def projectqueue_cmd(message):
+    if not _owner_only_message(message):
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute("""SELECT p.user_id,p.project_name,p.created_at
+                FROM project_access_approvals p
+                JOIN user_files f ON f.user_id=p.user_id AND f.project_name=p.project_name
+                WHERE p.status='pending' ORDER BY p.created_at LIMIT 40""").fetchall()
+        finally:
+            conn.close()
+    if not rows:
+        bot.reply_to(message, "✅ No saved projects are waiting for project approval. New uploads are in /pending_files.")
+        return
+    bot.reply_to(message, "📦 Saved projects awaiting separate approval: %s" % len(rows))
+    for uid, project_name, created_at in rows:
+        user_state = get_user_access_status(uid)
+        markup = types.InlineKeyboardMarkup()
+        markup.row(
+            _inline_button("✅ Approve project", callback_data="pa_%s_%s" % (uid, project_name)),
+            _inline_button("❌ Reject project", callback_data="pr_%s_%s" % (uid, project_name))
+        )
+        bot.send_message(message.chat.id,
+            "User: %s (%s)\nProject: %s\nSubmitted: %s\nUser access: %s\nProject access: PENDING" %
+            (uid, user_state.upper(), project_name, (created_at or "")[:16], user_state.upper()),
+            reply_markup=markup)
+
+def process_user_access_callback(call, approved):
+    try:
+        uid = int(call.data.split("_", 1)[1])
+        if uid <= 0:
+            raise ValueError("Invalid user id")
+        state = "approved" if approved else "rejected"
+        reason = "Approved by owner" if approved else "Rejected by owner"
+        set_user_access_status(uid, state, reason, OWNER_ID)
+        if not approved:
+            _stop_user_projects(uid)
+        try:
+            bot.send_message(uid, "✅ Your account access is approved. Projects still need separate approval." if approved
+                             else "❌ Your account access request was rejected.")
+        except Exception:
+            pass
+        bot.answer_callback_query(call.id, "User %s." % state, show_alert=True)
+        try:
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.exception("User access callback failed")
+        bot.answer_callback_query(call.id, "Could not update user access: %s" % str(exc)[:100], show_alert=True)
+
+def process_project_access_callback(call, approved):
+    try:
+        _, uid_text, project_name = call.data.split("_", 2)
+        uid = int(uid_text)
+        if get_user_access_status(uid) != "approved":
+            bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
+            return
+        with DB_LOCK:
+            conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+            try:
+                exists = conn.execute("SELECT 1 FROM user_files WHERE user_id=? AND project_name=?",
+                                      (uid, project_name)).fetchone()
+            finally:
+                conn.close()
+        if not exists:
+            bot.answer_callback_query(call.id, "Saved project not found; check /pending_files for new uploads.", show_alert=True)
+            return
+        state = "approved" if approved else "rejected"
+        set_project_access_status(uid, project_name, state,
+                                  "Approved by owner" if approved else "Rejected by owner", OWNER_ID)
+        if not approved:
+            process_info = bot_scripts.pop("%s_%s" % (uid, project_name), None)
+            if process_info:
+                try:
+                    kill_process_tree(process_info)
+                except Exception:
+                    logger.exception("Could not stop rejected project")
+        try:
+            bot.send_message(uid, "✅ Your project '%s' is approved. You can start it now." % project_name
+                             if approved else "❌ Your project '%s' was rejected by the owner." % project_name)
+        except Exception:
+            pass
+        bot.answer_callback_query(call.id, "Project %s." % state, show_alert=True)
+        try:
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.exception("Project access callback failed")
+        bot.answer_callback_query(call.id, "Could not update project approval: %s" % str(exc)[:100], show_alert=True)
 
 # ============================================================
 # --- File Approval Callbacks ---
