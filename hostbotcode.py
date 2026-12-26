@@ -2723,7 +2723,7 @@ def _logic_help(message):
         "──────────────────────\n"
         "Owner wallet: `/walletcredit USER_ID AMOUNT` · `/walletdebit USER_ID AMOUNT`\n"
         "──────────────────────\n"
-        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`\n\n"
+        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`, `/admin2fa CODE`, `/admin2fa_logout`, `/admin2fa_status`\n\n"
         "──────────────────────\n"
         "📁 *Supported Formats*\n\n"
         "🐍 `.py` — Python scripts\n"
@@ -2845,6 +2845,7 @@ def setup_command_menu():
         types.BotCommand('webhooks',         '🔗 Manage webhook endpoints'),
         types.BotCommand('githubstatus',     '🐙 Check private GitHub backup'),
         types.BotCommand('githubbackup',     '💾 Back up database to GitHub'),
+        types.BotCommand('admin2fa_status',  '🔐 Check owner add-on 2FA status'),
         types.BotCommand('statsx',           '📊 Extended hosting statistics'),
         types.BotCommand('backupx',          '💾 Download database backup'),
     ]
