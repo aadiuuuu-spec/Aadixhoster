@@ -51,6 +51,14 @@ def test_every_registered_slash_command_is_discoverable():
     assert handlers <= exposed, f"Commands missing from Telegram menu: {sorted(handlers - exposed)}"
 
 
+def test_admin_command_menu_refreshes_after_role_changes():
+    assert "def setup_command_menu(chat_id=None):" in MAIN
+    assert "target_admin_ids = [chat_id] if chat_id is not None else sorted(admin_ids)" in MAIN
+    assert "bot.delete_my_commands(scope=scope)" in MAIN
+    assert "setup_command_menu(chat_id=new_admin_id)" in MAIN
+    assert "setup_command_menu(chat_id=admin_id_remove)" in MAIN
+
+
 def test_menu_scopes_stay_within_telegram_limit_and_have_no_duplicates():
     menus = _menu_commands()
     user = menus.get("user_commands", [])
