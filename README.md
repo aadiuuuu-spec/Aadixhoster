@@ -49,9 +49,9 @@ Set the following environment variables on your hosting provider:
 - New and existing user accounts are stored in `user_access_approvals` with `pending`, `approved` or `rejected` status. Existing accounts are seeded as pending on first migration, so the owner must explicitly review them.
 - New and existing projects are stored separately in `project_access_approvals`. Existing projects are seeded as pending on migration; each project must be approved independently.
 - Users can submit projects before account approval (upload-first). Uploading never grants execution permission.
-- Owner-only `/userqueue`, `/userapprove USER_ID`, `/userreject USER_ID [reason]` and `/useraccess USER_ID` manage account access. The owner also receives a user notification on first registration.
+- Owner-only `/userqueue`, `/userapprove USER_ID`, `/userreject USER_ID [reason]` and `/useraccess USER_ID` manage account access. Rejecting an account immediately stops all tracked projects for that user. The owner also receives a user notification on first registration.
 - Existing `/pending_files` reviews new `.py`, `.js` and `.zip` submissions. The owner must approve the user first, then approve each uploaded project. If the user is pending/rejected, project approval is refused and the pending upload is retained.
-- Owner-only `/projectqueue` reviews saved projects, including projects migrated from older versions. Project approval is available only after that project's user is approved.
+- Owner-only `/projectqueue` lists saved projects awaiting review; `/projectapprove USER_ID PROJECT_NAME` and `/projectreject USER_ID PROJECT_NAME [reason]` review them, including projects migrated from older versions. New `.py`, `.js` and `.zip` uploads are reviewed through the existing pending-file buttons. Project approval is available only after that project's user is approved.
 - Both `start` and `restart` callbacks and the Python/Node process launch functions independently check both approval records. Unknown or missing approval rows fail closed (pending). Rejecting a user stops their tracked projects; rejecting a saved project blocks future starts/restarts and stops its tracked process.
 - Approval state is stored in the same persistent SQLite database and survives restarts. The owner account itself is trusted and bypasses the two checks.
 
