@@ -2874,6 +2874,13 @@ def command_userreject(message):
         return
     reason = parts[2] if len(parts) > 2 else "Rejected by owner"
     set_user_access_status(uid, "rejected", reason, message.from_user.id)
+    # Revoke execution immediately for all currently tracked projects belonging to this user.
+    for project_key in list(bot_scripts):
+        if project_key.startswith(str(uid) + "_"):
+            proc = bot_scripts.pop(project_key, None)
+            if proc:
+                try: kill_process_tree(proc)
+                except Exception: logger.exception("Could not stop rejected user's process %s", project_key)
     try: bot.send_message(uid, "❌ Your hosting account request was rejected.\nReason: " + reason[:300])
     except Exception: pass
     bot.reply_to(message, "❌ User " + str(uid) + " rejected.")
@@ -2904,7 +2911,8 @@ def command_projectqueue(message):
         conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
         try:
             rows = conn.execute("""SELECT p.user_id,p.project_name,p.status
-                FROM project_access_approvals p
+                FROM project_access_approvals p JOIN user_files f
+                  ON f.user_id=p.user_id AND f.project_name=p.project_name
                 WHERE p.status='pending' ORDER BY p.created_at ASC LIMIT 50""").fetchall()
         finally: conn.close()
     if not rows:
