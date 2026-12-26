@@ -428,6 +428,8 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         bot.reply_to(message,"\n\n".join("#%s | user %s | %.2f | %s days\n%s: %s\n%s" %
             (r["id"],r["user_id"],r["amount"],r["days"],r["method"],r["reference"],r["created_at"][:16]) for r in rows))
 
+    payment_lock = threading.RLock()
+
     @bot.message_handler(commands=["paymentapprove"])
     def paymentapprove_cmd(message):
         if not owner(message):
@@ -436,15 +438,16 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if len(parts)!=2 or not parts[1].isdigit():
             bot.reply_to(message,"Use: /paymentapprove REQUEST_ID"); return
         request_id=int(parts[1])
-        with dbopen() as db:
-            row=db.execute("SELECT * FROM payment_requests WHERE id=?",(request_id,)).fetchone()
-            if not row or row["status"]!="pending":
-                bot.reply_to(message,"Pending request not found."); return
-            expiry=extend_subscription(int(row["user_id"]),int(row["days"]))
-            cur=db.execute("UPDATE payment_requests SET status='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND status='pending'",
-                           (now().isoformat(),owner_id,request_id))
-            if cur.rowcount != 1:
-                bot.reply_to(message,"Request changed during review; check /payments again."); return
+        with payment_lock:
+            with dbopen() as db:
+                row=db.execute("SELECT * FROM payment_requests WHERE id=?",(request_id,)).fetchone()
+                if not row or row["status"]!="pending":
+                    bot.reply_to(message,"Pending request not found."); return
+                expiry=extend_subscription(int(row["user_id"]),int(row["days"]))
+                cur=db.execute("UPDATE payment_requests SET status='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND status='pending'",
+                               (now().isoformat(),owner_id,request_id))
+                if cur.rowcount != 1:
+                    bot.reply_to(message,"Request changed during review; check /payments again."); return
         audit(owner_id,"payment_approved","request=%s; user=%s; %.2f" % (request_id,row["user_id"],row["amount"]))
         try:
             bot.send_message(row["user_id"],"✅ Payment approved. Subscription extended by %s days.\nExpiry: %s" % (row["days"],expiry[:10]))
