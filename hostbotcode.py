@@ -127,6 +127,7 @@ os.makedirs(PENDING_ZIPS_DIR, exist_ok=True)
 
 bot = telebot.TeleBot(TOKEN)
 ADDON_HANDLERS = {}
+ADVANCED_HANDLERS = {}
 
 # --- UI-only presentation helpers (matched to Aadi-Hosting) ---
 _SMALL_CAPS = str.maketrans({
@@ -2278,6 +2279,9 @@ def _logic_updates_channel(message):
 
 def _logic_upload_file(message):
     user_id = message.from_user.id
+    if user_id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+        bot.reply_to(message, '🛠️ Hosting is in maintenance mode. Please try again later.')
+        return
     if not check_force_join(message):
         return
     if is_user_banned(user_id):
@@ -2951,6 +2955,9 @@ def cmd_channel_add(message): _logic_channel_add(message)
 @bot.message_handler(content_types=['document'])
 def handle_file_upload_doc(message):
     user_id = message.from_user.id
+    if user_id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+        bot.reply_to(message, '🛠️ Hosting is in maintenance mode. Please try again later.')
+        return
     chat_id = message.chat.id
     doc = message.document
     logger.info(f"Doc from {user_id}: {doc.file_name} ({doc.mime_type}), Size: {doc.file_size}")
@@ -3521,6 +3528,9 @@ def um_file_control_callback(call):
 
 def start_bot_callback(call):
     try:
+        if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+            bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
+            return
         _, script_owner_id_str, project_name = call.data.split('_', 2)
         script_owner_id = int(script_owner_id_str)
         requesting_user_id = call.from_user.id
