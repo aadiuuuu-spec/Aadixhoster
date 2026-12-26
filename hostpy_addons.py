@@ -8,7 +8,8 @@ import requests
 
 
 def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None):
-    addon_db = os.path.join(data_dir, "aadixhost_addons.sqlite3")
+    # Add-on tables live in the existing SQLite DB so backups and transactions cover them too.
+    addon_db = database_path
 
     @contextmanager
     def dbopen():
@@ -252,7 +253,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 db.rollback(); bot.reply_to(message, "Coupon usage limit reached."); return
             if db.execute("SELECT 1 FROM coupon_uses WHERE code=? AND user_id=?", (code,uid)).fetchone():
                 db.rollback(); bot.reply_to(message, "You already used this coupon."); return
-            expiry = extend_subscription(uid, int(c["days"]))
+            expiry = extend_subscription(uid, int(c["days"]), db=db)
             db.execute("INSERT INTO coupon_uses(code,user_id,used_at) VALUES(?,?,?)", (code,uid,now().isoformat()))
             db.execute("UPDATE coupons SET uses=uses+1 WHERE code=?", (code,))
             db.commit()
@@ -366,10 +367,10 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             except OSError: pass
 
 
-    def extend_subscription(uid, days):
-        with sqlite3.connect(database_path, timeout=20) as main:
-            main.execute("CREATE TABLE IF NOT EXISTS subscriptions(user_id INTEGER PRIMARY KEY,expiry TEXT)")
-            row = main.execute("SELECT expiry FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+    def extend_subscription(uid, days, db=None):
+        def _apply(connection):
+            connection.execute("CREATE TABLE IF NOT EXISTS subscriptions(user_id INTEGER PRIMARY KEY,expiry TEXT)")
+            row = connection.execute("SELECT expiry FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
             base = now()
             if row and row[0]:
                 try:
@@ -380,9 +381,15 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                         base = old
                 except Exception:
                     pass
-            expiry = (base + timedelta(days=days)).isoformat()
-            main.execute("INSERT INTO subscriptions(user_id,expiry) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expiry=excluded.expiry",
-                         (uid, expiry))
+            new_expiry = (base + timedelta(days=days)).isoformat()
+            connection.execute("INSERT INTO subscriptions(user_id,expiry) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expiry=excluded.expiry",
+                               (uid, new_expiry))
+            return new_expiry
+        if db is None:
+            with dbopen() as connection:
+                expiry = _apply(connection)
+        else:
+            expiry = _apply(db)
         if subscription_cache is not None:
             try:
                 subscription_cache[uid] = {"expiry": datetime.fromisoformat(expiry)}
@@ -486,7 +493,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 row=db.execute("SELECT * FROM payment_requests WHERE id=?",(request_id,)).fetchone()
                 if not row or row["status"]!="pending":
                     bot.reply_to(message,"Pending request not found."); return
-                expiry=extend_subscription(int(row["user_id"]),int(row["days"]))
+                expiry=extend_subscription(int(row["user_id"]),int(row["days"]),db=db)
                 cur=db.execute("UPDATE payment_requests SET status='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND status='pending'",
                                (now().isoformat(),owner_id,request_id))
                 if cur.rowcount != 1:
