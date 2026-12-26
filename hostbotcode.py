@@ -391,6 +391,52 @@ def get_user_file_path(user_id, project_name, file_name, allow_nested=False):
         allow_nested=allow_nested,
     )
 
+
+def _project_callback_token(user_id, project_name):
+    raw = "project:%s:%s" % (int(user_id), str(project_name))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _resolve_project_callback_token(token):
+    for owner_id, projects in user_files.items():
+        for project_name, _main_file, _file_type in projects:
+            if _project_callback_token(owner_id, project_name) == token:
+                return int(owner_id), project_name
+    return None
+
+
+def _pending_upload_callback_token(user_id, project_name, kind):
+    raw = "pending:%s:%s:%s" % (kind, int(user_id), str(project_name))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _pending_upload_callback_data(action, user_id, project_name, kind):
+    return "%s_%s" % (action, _pending_upload_callback_token(user_id, project_name, kind))
+
+
+def _resolve_pending_upload_callback(call, action, kind):
+    payload = call.data[len(action) + 1:]
+    user_id_raw, separator, legacy_project = payload.partition("_")
+    if separator and user_id_raw.isdigit():
+        return int(user_id_raw), legacy_project
+    pool = pending_script_files if kind == "script" else pending_zip_files
+    for owner_id, entries in pool.items():
+        for project_name in entries:
+            if payload == _pending_upload_callback_token(owner_id, project_name, kind):
+                return int(owner_id), project_name
+    return None
+
+
+def _resolve_project_callback(call, token_prefix, legacy_prefix):
+    if call.data.startswith(token_prefix):
+        return _resolve_project_callback_token(call.data[len(token_prefix):])
+    if not call.data.startswith(legacy_prefix):
+        return None
+    _prefix, owner_id_raw, project_name = call.data.split("_", 2)
+    if not owner_id_raw.isdigit():
+        return None
+    return int(owner_id_raw), project_name
+
 def get_user_file_limit(user_id):
     if user_id == OWNER_ID:
         return OWNER_LIMIT
@@ -1869,24 +1915,26 @@ def create_reply_keyboard_main_menu(user_id):
 def create_control_buttons(script_owner_id, project_name, is_running=True, back_callback='check_files'):
     markup = types.InlineKeyboardMarkup(row_width=2)
     if is_running:
+        token = _project_callback_token(script_owner_id, project_name)
         markup.row(
-            _inline_button("🔴 Stop", callback_data=f'stop_{script_owner_id}_{project_name}'),
-            _inline_button("🔄 Restart", callback_data=f'restart_{script_owner_id}_{project_name}')
+            _inline_button("🔴 Stop", callback_data=f'stopp_{token}'),
+            _inline_button("🔄 Restart", callback_data=f'restartp_{token}')
         )
         markup.row(
-            _inline_button("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}'),
-            _inline_button("📜 Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
+            _inline_button("🗑️ Delete", callback_data=f'deletep_{token}'),
+            _inline_button("📜 Logs", callback_data=f'logsp_{token}')
         )
     else:
+        token = _project_callback_token(script_owner_id, project_name)
         markup.row(
-            _inline_button("🟢 Start", callback_data=f'start_{script_owner_id}_{project_name}'),
-            _inline_button("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}')
+            _inline_button("🟢 Start", callback_data=f'startp_{token}'),
+            _inline_button("🗑️ Delete", callback_data=f'deletep_{token}')
         )
         markup.row(
-            _inline_button("📜 View Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
+            _inline_button("📜 View Logs", callback_data=f'logsp_{token}')
         )
     markup.row(
-        _inline_button("✏️ Change Main File", callback_data=f'changemain_{script_owner_id}_{project_name}')
+        _inline_button("✏️ Change Main File", callback_data=f'changemainp_{_project_callback_token(script_owner_id, project_name)}')
     )
     back_label = "🔙 Back to Projects" if back_callback == 'check_files' else "🔙 Back to User's Projects"
     markup.add(_inline_button(back_label, callback_data=back_callback))
@@ -2724,7 +2772,7 @@ def _logic_check_files(message):
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
-        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
+        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'filep_{_project_callback_token(user_id, project_name)}'))
     text = _ui_card("Your Projects", f"📁 <b>{len(user_files_list)} project(s)</b>\n\nSelect a project below to manage its status, logs and settings.", "Green = running · Red = stopped.")
     bot.reply_to(message, text, reply_markup=markup, parse_mode='HTML')
 
@@ -2998,7 +3046,7 @@ def _show_user_files_admin(message_or_call, target_user_id):
         is_running = is_bot_running(target_user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
         btn_text = f"{status_icon} {project_name}"
-        markup.add(_inline_button(btn_text, callback_data=f'umfile_{target_user_id}_{project_name}'))
+        markup.add(_inline_button(btn_text, callback_data=f'umfilep_{_project_callback_token(target_user_id, project_name)}'))
     bot.send_message(chat_id, f"📂 *Projects for User* `{target_user_id}`:\nTap to manage.", reply_markup=markup, parse_mode='Markdown')
 
 # ============================================================
@@ -3570,8 +3618,8 @@ def _finalize_upload(message, user_id):
         save_pending_script_db(user_id, project_name, pending_script_files[user_id][project_name])
         markup = types.InlineKeyboardMarkup()
         markup.row(
-            _inline_button("✅ Approve", callback_data=f"approve_file_{user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_file_{user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_file", user_id, project_name, "script")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_file", user_id, project_name, "script"))
         )
         markup.row(_inline_button("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
         if not is_safe:
@@ -3645,8 +3693,8 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
 
         markup_approval = types.InlineKeyboardMarkup()
         markup_approval.row(
-            _inline_button("✅ Approve", callback_data=f"approve_zip_{user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_zip_{user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_zip", user_id, project_name, "zip")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_zip", user_id, project_name, "zip"))
         )
         markup_approval.row(_inline_button("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
 
@@ -3903,7 +3951,7 @@ def check_files_callback(call):
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
-        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
+        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'filep_{_project_callback_token(user_id, project_name)}'))
     markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
     try:
         bot.edit_message_text("📂 *Your projects:*\nTap to manage.", chat_id, call.message.message_id,
@@ -4931,8 +4979,8 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
         danger_label = "🚨 " if not is_safe else ""
         markup.add(_inline_button(f"📦 {danger_label}{project_name}", callback_data='noop'))
         markup.row(
-            _inline_button("✅ Approve", callback_data=f"approve_file_{target_user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_file_{target_user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_file", target_user_id, project_name, "script")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_file", target_user_id, project_name, "script"))
         )
 
     for project_name, zip_entry in zip_files_dict.items():
@@ -4953,8 +5001,8 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
         text += f"📦 *Project:* `{project_name}`\n📁 *Archive:* `{file_name_zip}`\n📄 *Main File:* `{main_file or '(auto-detect)'}`\n{zip_safety_line}\n\n"
         markup.add(_inline_button(f"📦 {zip_danger_label}{project_name}", callback_data='noop'))
         markup.row(
-            _inline_button("✅ Approve", callback_data=f"approve_zip_{target_user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_zip_{target_user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_zip", target_user_id, project_name, "zip")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_zip", target_user_id, project_name, "zip"))
         )
 
     markup.row(_inline_button(f"💬 Chat with User {target_user_id}", callback_data=f"chat_user_{target_user_id}"))
