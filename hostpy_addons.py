@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Additive AadiXHost utilities; existing hosting handlers and UI remain unchanged."""
 import os, re, sqlite3, tempfile, threading, time, ipaddress, socket
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 import requests
@@ -9,10 +10,18 @@ import requests
 def register_addons(bot, owner_id, database_path, data_dir, logger):
     addon_db = os.path.join(data_dir, "aadixhost_addons.sqlite3")
 
+    @contextmanager
     def dbopen():
         db = sqlite3.connect(addon_db, timeout=20)
         db.row_factory = sqlite3.Row
-        return db
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def now():
         return datetime.now().astimezone()
@@ -91,6 +100,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
                              (message.from_user.id, body, stamp, stamp))
             ticket_id = cur.lastrowid
         audit(message.from_user.id, "ticket_created", str(ticket_id))
+        send_webhooks("ticket_created", {"ticket_id": ticket_id, "user_id": message.from_user.id})
         try:
             bot.send_message(owner_id, "New support ticket #%s from %s\n\n%s" %
                              (ticket_id, message.from_user.id, body))
@@ -103,7 +113,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
         if not owner(message):
             return
         with dbopen() as db:
-            rows = db.execute("SELECT id,user_id,body,created_at FROM tickets WHERE status='open' ORDER BY id DESC LIMIT 20").fetchall()
+            rows = db.execute("SELECT id,user_id,body,created_at FROM tickets WHERE status='open' ORDER BY id DESC LIMIT 8").fetchall()
         if not rows:
             bot.reply_to(message, "No open tickets.")
             return
@@ -210,6 +220,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
             db.execute("UPDATE coupons SET uses=uses+1 WHERE code=?", (code,))
             db.commit()
         audit(uid, "coupon_redeemed", code)
+        send_webhooks("coupon_redeemed", {"user_id": uid, "code": code, "days": int(c["days"])})
         bot.reply_to(message, "Coupon applied. Subscription extended by %s days." % c["days"])
 
     @bot.message_handler(commands=["schedule"])
@@ -342,6 +353,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
                         with dbopen() as db:
                             db.execute("UPDATE schedules SET status='sent' WHERE id=?",(job_id,))
                         audit(owner_id,"scheduled_broadcast_sent","%s delivered=%s"%(job_id,delivered))
+                        send_webhooks("scheduled_broadcast_sent", {"job_id": job_id, "delivered": delivered})
                 time.sleep(10)
             except Exception:
                 logger.exception("AadiXHost add-on scheduler failed")
