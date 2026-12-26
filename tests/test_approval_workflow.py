@@ -68,6 +68,17 @@ class TwoStageApprovalTests(unittest.TestCase):
             self.assertIn('get_user_access_status(user_id) != "approved"', text, name)
             self.assertIn("set_project_access_status", text, name)
 
+    def test_rejecting_a_user_resets_project_approvals(self):
+        text = ast.get_source_segment(SOURCE, function_node("set_user_access_status"))
+        self.assertIn('if status == "rejected"', text)
+        self.assertIn("UPDATE project_access_approvals", text)
+
+    def test_saved_projects_default_to_pending_and_can_be_reviewed(self):
+        text = ast.get_source_segment(SOURCE, function_node("save_user_file"))
+        self.assertIn("INSERT OR IGNORE INTO project_access_approvals", text)
+        self.assertIn("VALUES(?,?,'pending'", text)
+        self.assertIn("def process_project_access_callback", SOURCE)
+
     def test_owner_only_review_commands_and_callbacks_exist(self):
         for command in ("userqueue", "userapprove", "userreject", "useraccess", "projectqueue"):
             self.assertIn('commands=["' + command + '"]', SOURCE)
