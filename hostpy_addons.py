@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Additive AadiXHost utilities; existing hosting handlers and UI remain unchanged."""
-import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, base64, posixpath
+import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, base64, posixpath, hashlib, hmac, struct
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -35,10 +35,76 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         except Exception:
             logger.exception("Add-on audit write failed")
 
+    totp_secret = os.environ.get("ADMIN_TOTP_SECRET", "").strip().replace(" ", "").upper()
+    owner_sessions = {}
+    owner_session_lock = threading.RLock()
+
+    def verify_totp(code):
+        if not totp_secret or not re.fullmatch(r"\\d{6}", str(code or "")):
+            return False
+        try:
+            key = base64.b32decode(totp_secret + "=" * ((8 - len(totp_secret) % 8) % 8), casefold=True)
+            counter = int(time.time() // 30)
+            for offset in (-1, 0, 1):
+                digest = hmac.new(key, struct.pack(">Q", counter + offset), hashlib.sha1).digest()
+                pos = digest[-1] & 0x0F
+                value = (struct.unpack(">I", digest[pos:pos + 4])[0] & 0x7FFFFFFF) % 1000000
+                if hmac.compare_digest("%06d" % value, str(code)):
+                    return True
+        except Exception:
+            logger.exception("TOTP verification configuration error")
+        return False
+
+    @bot.message_handler(commands=["admin2fa"])
+    def admin2fa_cmd(message):
+        if message.from_user.id != owner_id:
+            bot.reply_to(message, "Owner only.")
+            return
+        if not totp_secret:
+            bot.reply_to(message, "ADMIN_TOTP_SECRET is not configured in the host environment.")
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) != 2 or not verify_totp(parts[1].strip()):
+            bot.reply_to(message, "Invalid or missing 2FA code. Use your authenticator's current 6-digit code.")
+            return
+        with owner_session_lock:
+            owner_sessions[owner_id] = time.time() + 600
+        bot.reply_to(message, "🔐 Owner add-on session unlocked for 10 minutes.")
+
+    @bot.message_handler(commands=["admin2fa_logout"])
+    def admin2fa_logout_cmd(message):
+        if message.from_user.id != owner_id:
+            bot.reply_to(message, "Owner only.")
+            return
+        with owner_session_lock:
+            owner_sessions.pop(owner_id, None)
+        bot.reply_to(message, "Owner add-on session locked.")
+
+    @bot.message_handler(commands=["admin2fa_status"])
+    def admin2fa_status_cmd(message):
+        if message.from_user.id != owner_id:
+            bot.reply_to(message, "Owner only.")
+            return
+        if not totp_secret:
+            bot.reply_to(message, "2FA is not configured. Set ADMIN_TOTP_SECRET in your host environment.")
+            return
+        with owner_session_lock:
+            expires = owner_sessions.get(owner_id, 0)
+        if expires > time.time():
+            bot.reply_to(message, "2FA enabled; owner add-on session is unlocked for %s more seconds." % int(expires - time.time()))
+        else:
+            bot.reply_to(message, "2FA enabled; owner add-on session is locked. Use /admin2fa CODE.")
+
     def owner(message):
         if message.from_user.id != owner_id:
             bot.reply_to(message, "Owner only.")
             return False
+        if totp_secret:
+            with owner_session_lock:
+                expires = owner_sessions.get(owner_id, 0)
+            if expires <= time.time():
+                bot.reply_to(message, "🔐 Owner add-on session locked. Authenticate with /admin2fa CODE.")
+                return False
         return True
 
     def safe_url(value):
