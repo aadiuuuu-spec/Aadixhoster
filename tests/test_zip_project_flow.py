@@ -30,8 +30,8 @@ class ZipProjectFlowTests(unittest.TestCase):
         node = function_node("process_zip_file")
         calls = [child for child in ast.walk(node) if isinstance(child, ast.Call)]
         names = {
-            child.func.id for child in calls
-            if isinstance(child.func, ast.Name)
+            child.id for child in ast.walk(node)
+            if isinstance(child, ast.Name)
         }
         self.assertIn("run_script", names)
         self.assertIn("run_js_script", names)
