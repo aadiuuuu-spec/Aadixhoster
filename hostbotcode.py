@@ -4879,7 +4879,7 @@ def _show_user_files_admin_inline(chat_id, message_id, target_user_id):
             status_icon = "🟢" if is_running else "🔴"
             markup.add(_inline_button(
                 f"{status_icon} {project_name}",
-                callback_data=f"umfile_{target_user_id}_{project_name}"
+                callback_data=f"umfilep_{_project_callback_token(target_user_id, project_name)}"
             ))
     markup.row(_inline_button("🔙 Back to All Users", callback_data='all_users'))
     try:
@@ -5249,9 +5249,11 @@ def projectqueue_cmd(message):
     for uid, project_name, created_at in rows:
         user_state = get_user_access_status(uid)
         markup = types.InlineKeyboardMarkup()
+        token = hashlib.sha1(("project:%s:%s:%s" % (uid, project_name, time.time_ns())).encode("utf-8")).hexdigest()[:12]
+        pending_project_callback_map[token] = (int(uid), project_name)
         markup.row(
-            _inline_button("✅ Approve project", callback_data="pa_%s_%s" % (uid, project_name)),
-            _inline_button("❌ Reject project", callback_data="pr_%s_%s" % (uid, project_name))
+            _inline_button("✅ Approve project", callback_data="pa_%s" % token),
+            _inline_button("❌ Reject project", callback_data="pr_%s" % token)
         )
         bot.send_message(message.chat.id,
             "User: %s (%s)\nProject: %s\nSubmitted: %s\nUser access: %s\nProject access: PENDING" %
