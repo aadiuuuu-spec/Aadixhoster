@@ -126,6 +126,7 @@ os.makedirs(IROTECH_DIR, exist_ok=True)
 os.makedirs(PENDING_ZIPS_DIR, exist_ok=True)
 
 bot = telebot.TeleBot(TOKEN)
+ADDON_HANDLERS = {}
 
 # --- UI-only presentation helpers (matched to Aadi-Hosting) ---
 _SMALL_CAPS = str.maketrans({
@@ -2162,6 +2163,12 @@ def handle_py_file(file_path, script_owner_id, user_folder, file_name, message, 
 # ============================================================
 def _logic_send_welcome(message):
     user_id = message.from_user.id
+    try:
+        _referral_processor = ADDON_HANDLERS.get("process_referral_start")
+        if _referral_processor:
+            _referral_processor(message)
+    except Exception:
+        logger.exception("Referral start processing failed")
     chat_id = message.chat.id
     user_name = message.from_user.first_name
     user_username = message.from_user.username
@@ -2694,6 +2701,9 @@ def _logic_help(message):
         "📦 `/manualinstall` — Install a package\n"
         "👤 `/myinfo` — Your profile & usage\n"
         "🏓 `/ping` — Check response speed\n"
+        "🎁 `/referral` — Share your referral link\n"
+        "💳 `/wallet` — View wallet balance\n"
+        "🧾 `/payrequest` — Submit a manual payment reference\n"
         "🎫 `/ticket` — Contact support\n"
         "🎟️ `/redeem CODE` — Redeem a coupon\n"
         "──────────────────────\n"
@@ -4771,7 +4781,7 @@ if __name__ == '__main__':
                 f"📊 Data Dir: {IROTECH_DIR}\n🔑 Owner ID: {OWNER_ID}\n"
                 f"🛡️ Admins: {len(admin_ids)} | 🚫 Banned: {len(banned_users)}\n" + "="*50)
     startup()
-    register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger)
+    ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger)
     keep_alive()
     setup_command_menu()
     logger.info("🚀 Starting polling...")
