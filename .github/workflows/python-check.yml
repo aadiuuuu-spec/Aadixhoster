@@ -12,4 +12,4 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile bot and additive tools
-        run: python -m py_compile hostbotcode.py hostpy_addons.py
+        run: python -m py_compile hostbotcode.py hostpy_addons.py hostpy_advanced.py
