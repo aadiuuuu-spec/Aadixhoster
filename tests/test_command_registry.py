@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+MAIN = (ROOT / "hostbotcode.py").read_text(encoding="utf-8")
 SOURCES = ("hostbotcode.py", "hostpy_addons.py", "hostpy_advanced.py")
 
 
