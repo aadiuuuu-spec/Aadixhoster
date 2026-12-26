@@ -1912,6 +1912,10 @@ def create_admin_dashboard(user_id):
     if user_id == OWNER_ID:
         markup.row(_inline_button("🧩 Features & Integrations", callback_data="dash_advanced"),
                    _inline_button("👑 Admin Accounts", callback_data="admin_panel"))
+    if user_id == OWNER_ID:
+        markup.row(_inline_button("➕ Wallet Credit", callback_data="dash_wallet_credit"),
+                   _inline_button("➖ Wallet Debit", callback_data="dash_wallet_debit"))
+        markup.row(_inline_button("💳 Wallet Management", callback_data="dash_wallet"))
     markup.row(_inline_button("🔄 Refresh Dashboard", callback_data="dash_home"))
     return markup
 
@@ -1930,6 +1934,168 @@ def _dashboard_text(user_id):
             "Choose a section below to manage the hosting service.")
 
 
+def _dashboard_home_callback(call):
+    """Return to dashboard safely; CallbackQuery has no .bot attribute."""
+    user_id = call.from_user.id
+    if user_id not in admin_ids:
+        bot.answer_callback_query(call.id, "Admin permissions required.", show_alert=True)
+        return
+    try:
+        bot.answer_callback_query(call.id)
+        bot.edit_message_text(_dashboard_text(user_id), call.message.chat.id,
+                              call.message.message_id,
+                              reply_markup=create_admin_dashboard(user_id),
+                              parse_mode="Markdown")
+    except telebot.apihelper.ApiTelegramException as exc:
+        if "message is not modified" not in str(exc).lower():
+            logger.exception("Dashboard home navigation failed")
+            try: bot.answer_callback_query(call.id, "Could not open dashboard. Please try again.", show_alert=True)
+            except Exception: pass
+    except Exception:
+        logger.exception("Unexpected dashboard home error")
+        try: bot.answer_callback_query(call.id, "Could not open dashboard. Please try again.", show_alert=True)
+        except Exception: pass
+
+
+def _show_wallet_dashboard(call):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+        return
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.row(_inline_button("➕ Credit Wallet", callback_data="dash_wallet_credit"),
+               _inline_button("➖ Debit Wallet", callback_data="dash_wallet_debit"))
+    markup.row(_inline_button("📜 Wallet History", callback_data="dash_wallet_history"))
+    markup.row(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
+    bot.answer_callback_query(call.id)
+    bot.edit_message_text(
+        "💳 *Wallet Management*\\n\\n"
+        "Choose an action. Adjustments are recorded in the ledger and the user is notified.\\n\\n"
+        "• Credit adds funds to a user's balance.\\n"
+        "• Debit subtracts funds only when sufficient balance exists.\\n"
+        "• History shows recent wallet transactions.",
+        call.message.chat.id, call.message.message_id,
+        reply_markup=markup, parse_mode="Markdown"
+    )
+
+
+def _dashboard_wallet_adjustment_prompt(call, action):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    label = "Credit" if action == "credit" else "Debit"
+    prompt = bot.send_message(
+        call.message.chat.id,
+        "➕ *Credit wallet*\\nSend: USER_ID AMOUNT [reason]\\nExample: 123456789 50 Welcome bonus\\n/cancel to abort."
+        if action == "credit" else
+        "➖ *Debit wallet*\\nSend: USER_ID AMOUNT [reason]\\nExample: 123456789 25 Service adjustment\\n/cancel to abort.",
+        parse_mode="Markdown"
+    )
+    bot.register_next_step_handler(prompt, lambda message: _process_dashboard_wallet_adjustment(message, action))
+
+
+def _process_dashboard_wallet_adjustment(message, action):
+    if not message.from_user or message.from_user.id != OWNER_ID:
+        return
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        bot.reply_to(message, "Wallet action cancelled.")
+        return
+    parts = raw.split(maxsplit=2)
+    if len(parts) < 2 or not parts[0].isdigit():
+        bot.reply_to(message, "Invalid input. Send USER_ID AMOUNT [reason] or /cancel.")
+        return
+    try:
+        amount = round(float(parts[1]), 2)
+    except ValueError:
+        bot.reply_to(message, "Amount must be a number.")
+        return
+    if not 0 < amount <= 10000000:
+        bot.reply_to(message, "Amount must be greater than 0 and at most 10,000,000.")
+        return
+    target_id = int(parts[0])
+    note = (parts[2] if len(parts) > 2 else ("Owner credit" if action == "credit" else "Owner debit"))[:250]
+    stamp = datetime.now().astimezone().isoformat()
+    try:
+        with sqlite3.connect(DATABASE_PATH, timeout=20) as db:
+            db.execute("PRAGMA busy_timeout=20000")
+            if action == "credit":
+                db.execute(
+                    "INSERT INTO wallets(user_id,balance,updated_at) VALUES(?,?,?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET balance=balance+excluded.balance,updated_at=excluded.updated_at",
+                    (target_id, amount, stamp)
+                )
+                ledger_amount, kind = amount, "credit"
+            else:
+                db.execute("BEGIN IMMEDIATE")
+                cur = db.execute(
+                    "UPDATE wallets SET balance=balance-?,updated_at=? WHERE user_id=? AND balance>=?",
+                    (amount, stamp, target_id, amount)
+                )
+                if cur.rowcount != 1:
+                    db.rollback()
+                    bot.reply_to(message, "Wallet not found or insufficient balance. No debit was made.")
+                    return
+                ledger_amount, kind = -amount, "debit"
+            db.execute(
+                "INSERT INTO wallet_ledger(user_id,actor,amount,kind,note,created_at) VALUES(?,?,?,?,?,?)",
+                (target_id, OWNER_ID, ledger_amount, kind, note, stamp)
+            )
+            row = db.execute("SELECT balance FROM wallets WHERE user_id=?", (target_id,)).fetchone()
+            new_balance = float(row[0]) if row else 0.0
+        verb = "credited" if action == "credit" else "debited"
+        bot.reply_to(message, "Wallet %s successfully.\\nUser: %s\\nAmount: %.2f\\nNew balance: %.2f\\nReason: %s" %
+                     (verb, target_id, amount, new_balance, note))
+        try:
+            bot.send_message(target_id, "Your wallet was %s by %.2f.\\nNew balance: %.2f\\nReason: %s" %
+                             (verb, amount, new_balance, note))
+        except Exception:
+            logger.info("Wallet notification could not be delivered to user %s", target_id)
+    except sqlite3.Error:
+        logger.exception("Dashboard wallet adjustment failed")
+        bot.reply_to(message, "Wallet update failed due to a database error. No success was reported.")
+
+
+def _dashboard_wallet_history_prompt(call):
+    if call.from_user.id != OWNER_ID:
+        bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    prompt = bot.send_message(call.message.chat.id, "Send the numeric Telegram USER_ID to view the latest 15 wallet transactions.\\n/cancel to abort.")
+    bot.register_next_step_handler(prompt, _process_dashboard_wallet_history)
+
+
+def _process_dashboard_wallet_history(message):
+    if not message.from_user or message.from_user.id != OWNER_ID:
+        return
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        bot.reply_to(message, "Wallet history cancelled.")
+        return
+    if not raw.isdigit():
+        bot.reply_to(message, "Please send a numeric Telegram user ID.")
+        return
+    target_id = int(raw)
+    try:
+        with sqlite3.connect(DATABASE_PATH, timeout=20) as db:
+            rows = db.execute(
+                "SELECT amount,kind,note,created_at FROM wallet_ledger WHERE user_id=? ORDER BY id DESC LIMIT 15",
+                (target_id,)
+            ).fetchall()
+            balance_row = db.execute("SELECT balance FROM wallets WHERE user_id=?", (target_id,)).fetchone()
+        balance = float(balance_row[0]) if balance_row else 0.0
+        if not rows:
+            bot.reply_to(message, "No wallet transactions found for user %s. Current balance: %.2f" % (target_id, balance))
+            return
+        lines = ["Wallet History\\nUser: %s\\nCurrent balance: %.2f\\n" % (target_id, balance)]
+        for amount, kind, note, created_at in rows:
+            lines.append("• %s · %+.2f · %s\\n  %s" % (kind, float(amount), note, created_at))
+        bot.reply_to(message, "\\n".join(lines))
+    except sqlite3.Error:
+        logger.exception("Dashboard wallet history failed")
+        bot.reply_to(message, "Could not load wallet history because of a database error.")
+
+
 def _show_dashboard_section(call, section):
     user_id = call.from_user.id
     if user_id not in admin_ids:
@@ -1943,7 +2109,7 @@ def _show_dashboard_section(call, section):
         "operations": ("⚙️ *Bot Operations*\\nControl service availability and announcements.",
                        [("📢 Broadcast", "broadcast"), ("🔒 Lock / Unlock Bot", "lock_bot"), ("📢 Force-Join Channels", "channel_add"), ("▶️ Run All Scripts", "run_all_scripts")]),
         "finance": ("💳 *Plans & Payments*\\nManage subscriptions, payment reviews and wallet operations.",
-                    [("💳 Subscriptions", "subscription"), ("🧾 Payment Review Queue", "dash_payments"), ("💰 Wallet & Ledger", "dash_wallet")]),
+                    [("💳 Subscriptions", "subscription"), ("🧾 Payment Review Queue", "dash_payments"), ("💰 Wallet & Ledger", "dash_wallet"), ("💎 Plan Catalogue", "dash_plans")]),
         "analytics": ("📊 *Analytics & Monitoring*\\nInspect service health, usage, disk and revenue.",
                       [("📊 Statistics", "stats"), ("📈 Advanced Analytics", "dash_analyticsx"), ("🖥️ Resource Monitor", "dash_monitorx"), ("🩺 Diagnostics", "dash_diagnostics")]),
         "security": ("🛡️ *Security & Settings*\\nReview audit events and manage settings.",
@@ -3493,8 +3659,11 @@ def handle_callbacks(call):
         elif data == 'unlock_bot': admin_required_callback(call, unlock_bot_callback)
         elif data == 'run_all_scripts': admin_required_callback(call, run_all_scripts_callback)
         elif data == 'broadcast': admin_required_callback(call, broadcast_init_callback)
-        elif data == 'dash_home':
-            admin_required_callback(call, lambda c: (c.bot.answer_callback_query(c.id), c.bot.edit_message_text(_dashboard_text(c.from_user.id), c.message.chat.id, c.message.message_id, reply_markup=create_admin_dashboard(c.from_user.id), parse_mode='Markdown')))
+        elif data == 'dash_home': admin_required_callback(call, _dashboard_home_callback)
+        elif data == 'dash_wallet': owner_required_callback(call, _show_wallet_dashboard)
+        elif data == 'dash_wallet_credit': owner_required_callback(call, lambda c: _dashboard_wallet_adjustment_prompt(c, "credit"))
+        elif data == 'dash_wallet_debit': owner_required_callback(call, lambda c: _dashboard_wallet_adjustment_prompt(c, "debit"))
+        elif data == 'dash_wallet_history': owner_required_callback(call, _dashboard_wallet_history_prompt)
         elif data in {'dash_users','dash_projects','dash_operations','dash_finance','dash_analytics','dash_security','dash_advanced'}:
             admin_required_callback(call, lambda c, section=data[5:]: _show_dashboard_section(c, section))
         elif data == 'dash_userqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /userqueue to review pending user access."))
