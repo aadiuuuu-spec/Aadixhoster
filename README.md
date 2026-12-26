@@ -69,6 +69,9 @@ The optional command tools are registered at startup without replacing the exist
 - `/auditx` — review add-on audit events.
 - `/statsx` — extended user, project, ticket and scheduler counts.
 - `/backupx` — send an SQLite backup of the main bot database to the owner.
+- `/referral` — create a referral link; a new referred user rewards the referrer with 7 subscription days.
+- `/wallet` — view wallet credit balance; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
+- `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` — submit a manual payment for owner verification. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
 
 Add-on data is stored separately in `DATA_DIR/aadixhost_addons.sqlite3`; existing hosting tables and project data are not replaced. These commands are additive and do not change the current menu layout.
 
