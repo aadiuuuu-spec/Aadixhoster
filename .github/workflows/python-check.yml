@@ -13,3 +13,5 @@ jobs:
           python-version: "3.11"
       - name: Compile bot and additive tools
         run: python -m py_compile hostbotcode.py hostpy_addons.py hostpy_advanced.py
+      - name: Test two-stage approval workflow guards
+        run: python -m unittest discover -s tests -v
