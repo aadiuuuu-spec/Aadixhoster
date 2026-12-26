@@ -2704,6 +2704,8 @@ def _logic_help(message):
         "🎁 `/referral` — Share your referral link\n"
         "💳 `/wallet` — View wallet balance\n"
         "🧾 `/payrequest` — Submit a manual payment reference\n"
+        "📄 `/paymentstatus` — Check your payment requests\n"
+        "📚 `/wallethistory` — View wallet transactions\n"
         "🎫 `/ticket` — Contact support\n"
         "🎟️ `/redeem CODE` — Redeem a coupon\n"
         "💸 `/payments` — Owner payment review queue\n"
