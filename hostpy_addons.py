@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import requests
 
 
-def register_addons(bot, owner_id, database_path, data_dir, logger):
+def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None):
     addon_db = os.path.join(data_dir, "aadixhost_addons.sqlite3")
 
     @contextmanager
@@ -359,7 +359,12 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
             expiry = (base + timedelta(days=days)).isoformat()
             main.execute("INSERT INTO subscriptions(user_id,expiry) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expiry=excluded.expiry",
                          (uid, expiry))
-            return expiry
+        if subscription_cache is not None:
+            try:
+                subscription_cache[uid] = {"expiry": datetime.fromisoformat(expiry)}
+            except Exception:
+                pass
+        return expiry
 
     def process_referral_start(message):
         parts = (message.text or "").split(maxsplit=1)
