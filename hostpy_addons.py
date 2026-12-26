@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """Additive AadiXHost utilities; existing hosting handlers and UI remain unchanged."""
-import os, re, sqlite3, tempfile, threading, time, ipaddress, socket
+import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, base64, posixpath
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 import requests
 
 
-def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None):
+def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None, active_user_ids=None):
     # Add-on tables live in the existing SQLite DB so backups and transactions cover them too.
     addon_db = database_path
 
@@ -406,8 +406,13 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             referred = int(message.from_user.id)
         except ValueError:
             return
+        # Reward only the first-ever registration; do not let existing users
+        # repeatedly trigger rewards by opening a referral link.
         if referrer <= 0 or referrer == referred:
             return
+        if active_user_ids is not None:
+            if referred in active_user_ids or referrer not in active_user_ids:
+                return
         with dbopen() as db:
             cur = db.execute("INSERT OR IGNORE INTO referrals(referrer_id,referred_id,created_at) VALUES(?,?,?)",
                              (referrer, referred, now().isoformat()))
@@ -627,6 +632,208 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 logger.exception("AadiXHost add-on scheduler failed")
                 time.sleep(15)
 
+    # Recover jobs interrupted by a process restart without silently duplicating a
+    # partially delivered broadcast. Owners can inspect and reschedule them.
+    with dbopen() as db:
+        db.execute("UPDATE schedules SET status='interrupted' WHERE status='sending'")
+
+    @bot.message_handler(commands=["webhooks"])
+    def webhooks_cmd(message):
+        if not owner(message):
+            return
+        with dbopen() as db:
+            rows = db.execute("SELECT id,url,enabled,created_at FROM webhooks ORDER BY id DESC LIMIT 20").fetchall()
+        if not rows:
+            bot.reply_to(message, "No webhook endpoints configured.")
+            return
+        bot.reply_to(message, "\\n".join(
+            "#%s | %s | %s" % (r["id"], "enabled" if r["enabled"] else "disabled", r["url"][:180])
+            for r in rows
+        ) + "\\nDelete with /webhook_delete ID")
+
+    @bot.message_handler(commands=["webhook_delete"])
+    def webhook_delete_cmd(message):
+        if not owner(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Use: /webhook_delete ID")
+            return
+        with dbopen() as db:
+            cur = db.execute("DELETE FROM webhooks WHERE id=?", (int(parts[1]),))
+        if cur.rowcount:
+            audit(owner_id, "webhook_deleted", parts[1])
+            bot.reply_to(message, "Webhook endpoint deleted.")
+        else:
+            bot.reply_to(message, "Webhook ID not found.")
+
+    @bot.message_handler(commands=["schedule_cancel"])
+    def schedule_cancel_cmd(message):
+        if not owner(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Use: /schedule_cancel ID")
+            return
+        with dbopen() as db:
+            cur = db.execute("UPDATE schedules SET status='cancelled' WHERE id=? AND status='pending'",
+                             (int(parts[1]),))
+        if cur.rowcount:
+            audit(owner_id, "schedule_cancelled", parts[1])
+            bot.reply_to(message, "Scheduled broadcast cancelled.")
+        else:
+            bot.reply_to(message, "Pending schedule not found.")
+
+    # GitHub repository tools use environment-only credentials. Tokens are never
+    # accepted in chat or persisted to the database.
+    github_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    github_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    github_api = "https://api.github.com"
+
+    def github_headers():
+        return {
+            "Authorization": "Bearer " + github_token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def github_repo_ready(write=False):
+        if not github_token or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", github_repo):
+            return False, "Set GITHUB_TOKEN and GITHUB_REPOSITORY (owner/repo) in your host environment."
+        try:
+            response = requests.get(github_api + "/repos/" + github_repo,
+                                    headers=github_headers(), timeout=(5, 12))
+            if response.status_code != 200:
+                return False, "GitHub repository check failed (HTTP %s)." % response.status_code
+            info = response.json()
+            if not info.get("private"):
+                return False, "For safety, AadiXHost backups require a private GitHub repository."
+            if write and not github_token:
+                return False, "GITHUB_TOKEN is missing."
+            return True, info.get("full_name", github_repo)
+        except Exception as exc:
+            return False, "GitHub API unavailable: %s" % str(exc)[:160]
+
+    @bot.message_handler(commands=["githubstatus"])
+    def github_status_cmd(message):
+        if not owner(message):
+            return
+        ok, detail = github_repo_ready()
+        bot.reply_to(message, ("✅ " if ok else "⚠️ ") + str(detail))
+
+    @bot.message_handler(commands=["githubbackup"])
+    def github_backup_cmd(message):
+        if not owner(message):
+            return
+        ok, detail = github_repo_ready(write=True)
+        if not ok:
+            bot.reply_to(message, str(detail))
+            return
+        fd, backup_path = tempfile.mkstemp(prefix="aadixhost-gh-", suffix=".sqlite3")
+        os.close(fd)
+        try:
+            src = sqlite3.connect(database_path, timeout=20)
+            dst = sqlite3.connect(backup_path)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+            size = os.path.getsize(backup_path)
+            if size > 25 * 1024 * 1024:
+                bot.reply_to(message, "Database backup exceeds 25 MB. Use /backupx to download it directly.")
+                return
+            with open(backup_path, "rb") as fh:
+                encoded = base64.b64encode(fh.read()).decode("ascii")
+            filename = "backups/aadixhost-%s.sqlite3" % now().strftime("%Y%m%d-%H%M%S")
+            response = requests.put(
+                github_api + "/repos/" + github_repo + "/contents/" + filename,
+                headers=github_headers(),
+                json={"message": "AadiXHost database backup", "content": encoded},
+                timeout=(10, 60),
+            )
+            if response.status_code not in (200, 201):
+                bot.reply_to(message, "GitHub backup failed (HTTP %s): %s" %
+                             (response.status_code, response.text[:250]))
+                return
+            audit(owner_id, "github_backup_created", filename)
+            bot.reply_to(message, "✅ Database backup uploaded to private repository: %s" % filename)
+        except Exception as exc:
+            logger.exception("GitHub backup failed")
+            bot.reply_to(message, "GitHub backup failed: %s" % str(exc)[:200])
+        finally:
+            try:
+                os.remove(backup_path)
+            except OSError:
+                pass
+
+    @bot.message_handler(commands=["githubfiles"])
+    def github_files_cmd(message):
+        if not owner(message):
+            return
+        ok, detail = github_repo_ready()
+        if not ok:
+            bot.reply_to(message, str(detail))
+            return
+        path = (message.text or "").partition(" ")[2].strip().strip("/")
+        if path and (path.startswith("../") or "/../" in path or path == ".."):
+            bot.reply_to(message, "Invalid repository path.")
+            return
+        endpoint = github_api + "/repos/" + github_repo + "/contents"
+        if path:
+            endpoint += "/" + path
+        try:
+            response = requests.get(endpoint, headers=github_headers(), timeout=(5, 20))
+            if response.status_code != 200:
+                bot.reply_to(message, "GitHub path lookup failed (HTTP %s)." % response.status_code)
+                return
+            data = response.json()
+            entries = data if isinstance(data, list) else [data]
+            lines = []
+            for item in entries[:30]:
+                kind = "DIR" if item.get("type") == "dir" else "FILE"
+                lines.append("%s · %s" % (kind, item.get("path", item.get("name", "?"))))
+            bot.reply_to(message, "\\n".join(lines) or "Directory is empty.")
+        except Exception as exc:
+            bot.reply_to(message, "GitHub browse failed: %s" % str(exc)[:180])
+
+    @bot.message_handler(commands=["githubdownload"])
+    def github_download_cmd(message):
+        if not owner(message):
+            return
+        ok, detail = github_repo_ready()
+        if not ok:
+            bot.reply_to(message, str(detail))
+            return
+        path = (message.text or "").partition(" ")[2].strip().lstrip("/")
+        if not path or path.startswith("../") or "/../" in path:
+            bot.reply_to(message, "Use: /githubdownload path/to/file")
+            return
+        try:
+            response = requests.get(github_api + "/repos/" + github_repo + "/contents/" + path,
+                                    headers=github_headers(), timeout=(5, 25))
+            if response.status_code != 200 or response.json().get("type") != "file":
+                bot.reply_to(message, "GitHub file not found or is not a file.")
+                return
+            item = response.json()
+            if item.get("size", 0) > 15 * 1024 * 1024:
+                bot.reply_to(message, "File is larger than the 15 MB Telegram download limit.")
+                return
+            raw = base64.b64decode(item.get("content", ""))
+            if not raw and item.get("download_url"):
+                download = requests.get(item["download_url"], timeout=(5, 25))
+                download.raise_for_status()
+                raw = download.content
+            if len(raw) > 15 * 1024 * 1024:
+                bot.reply_to(message, "File is larger than the 15 MB Telegram download limit.")
+                return
+            safe_filename = os.path.basename(path) or "github-file"
+            bot.send_document(message.chat.id, io.BytesIO(raw), visible_file_name=safe_filename,
+                              caption="GitHub file: %s" % path)
+            audit(owner_id, "github_file_downloaded", path[:300])
+        except Exception as exc:
+            bot.reply_to(message, "GitHub download failed: %s" % str(exc)[:180])
+
     threading.Thread(target=scheduler_loop,name="aadixhost-addon-scheduler",daemon=True).start()
-    logger.info("AadiXHost add-ons registered: tickets, coupons, payments, wallet, referrals, scheduler, webhooks, audit, stats, backup")
+    logger.info("AadiXHost add-ons registered: tickets, coupons, payments, wallet, referrals, scheduler, webhooks, GitHub tools, audit, stats, backup")
     return {"process_referral_start": process_referral_start}
