@@ -398,8 +398,8 @@ def _project_callback_token(user_id, project_name):
 
 
 def _resolve_project_callback_token(token):
-    for owner_id, projects in user_files.items():
-        for project_name, _main_file, _file_type in projects:
+    for owner_id, projects in list(user_files.items()):
+        for project_name, _main_file, _file_type in list(projects):
             if _project_callback_token(owner_id, project_name) == token:
                 return int(owner_id), project_name
     return None
@@ -420,8 +420,8 @@ def _resolve_pending_upload_callback(call, action, kind):
     if separator and user_id_raw.isdigit():
         return int(user_id_raw), legacy_project
     pool = pending_script_files if kind == "script" else pending_zip_files
-    for owner_id, entries in pool.items():
-        for project_name in entries:
+    for owner_id, entries in list(pool.items()):
+        for project_name in list(entries):
             if payload == _pending_upload_callback_token(owner_id, project_name, kind):
                 return int(owner_id), project_name
     return None
@@ -5349,11 +5349,15 @@ def process_approve_file(call):
         bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
         return
     entry = pending_script_files[user_id][project_name]
-    file_path = entry['path']
     file_type = entry['type']
-    main_file = entry.get('main_file', os.path.basename(file_path))
+    main_file = entry.get('main_file') or os.path.basename(entry.get('path', ''))
+    try:
+        file_path = get_user_file_path(user_id, project_name, main_file, allow_nested=False)
+    except ValueError:
+        bot.answer_callback_query(call.id, "❌ Unsafe pending file path. Ask the user to re-upload.", show_alert=True)
+        return
     project_folder = os.path.dirname(file_path)
-    if not os.path.exists(file_path):
+    if not os.path.isfile(file_path):
         bot.answer_callback_query(call.id, "❌ File not found.", show_alert=True); return
     try:
         set_project_access_status(user_id, project_name, "approved",
@@ -5394,10 +5398,13 @@ def process_reject_file(call):
             logger.exception("Could not stop rejected project %s/%s", user_id, project_name)
     if user_id in pending_script_files and project_name in pending_script_files[user_id]:
         entry = pending_script_files[user_id][project_name]
-        file_path = entry.get('path', '')
-        if file_path and os.path.exists(file_path):
-            try: os.remove(file_path)
-            except Exception as e: logger.error(f"Error deleting rejected file: {e}")
+        main_file = entry.get('main_file') or os.path.basename(entry.get('path', ''))
+        try:
+            file_path = get_user_file_path(user_id, project_name, main_file, allow_nested=False)
+            if os.path.isfile(file_path):
+                os.remove(file_path)
+        except (OSError, ValueError) as e:
+            logger.warning("Could not safely remove rejected upload %s/%s: %s", user_id, project_name, e)
         del pending_script_files[user_id][project_name]
         if not pending_script_files[user_id]: del pending_script_files[user_id]
         remove_pending_script_db(user_id, project_name)
