@@ -2713,16 +2713,11 @@ def _logic_help(message):
         "🎁 `/referral` — Share your referral link\n"
         "💳 `/wallet` — View wallet balance\n"
         "🧾 `/payrequest` — Submit a manual payment reference\n"
-        "📄 `/paymentstatus` — Check payment status\n"
-        "🎫 `/ticket` — Contact support\n"
-        "🎟️ `/redeem CODE` — Redeem a coupon\n"
-        "🎁 `/referral` — Share your referral link\n"
-        "💳 `/wallet` — View wallet balance\n"
-        "🧾 `/payrequest` — Submit a manual payment reference\n"
         "📄 `/paymentstatus` — Check your payment requests\n"
         "📚 `/wallethistory` — View wallet transactions\n"
         "🎫 `/ticket` — Contact support\n"
         "🎟️ `/redeem CODE` — Redeem a coupon\n"
+        "🔎 `/scanproject PROJECT_NAME` — Scan your project files\n"
         "💸 `/payments` — Owner payment review queue\n"
         "🧾 `/paymentapprove ID` or `/paymentreject ID reason` — Review payment\n"
         "──────────────────────\n"
@@ -2827,6 +2822,7 @@ def setup_command_menu():
         types.BotCommand('wallethistory',  '📚 View wallet transactions'),
         types.BotCommand('ticket',         '🎫 Contact support'),
         types.BotCommand('redeem',         '🎟️ Redeem a coupon'),
+        types.BotCommand('scanproject',    '🔎 Scan your project files'),
     ]
 
     # ------------------------------------------------------------------
@@ -4824,7 +4820,7 @@ if __name__ == '__main__':
                 f"📊 Data Dir: {IROTECH_DIR}\n🔑 Owner ID: {OWNER_ID}\n"
                 f"🛡️ Admins: {len(admin_ids)} | 🚫 Banned: {len(banned_users)}\n" + "="*50)
     startup()
-    ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger, user_subscriptions, active_users)
+    ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger, user_subscriptions, active_users, UPLOAD_BOTS_DIR)
     keep_alive()
     setup_command_menu()
     logger.info("🚀 Starting polling...")
