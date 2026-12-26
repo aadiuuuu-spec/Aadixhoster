@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import requests
 
 
-def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None, active_user_ids=None):
+def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None, active_user_ids=None, upload_dir=None):
     # Add-on tables live in the existing SQLite DB so backups and transactions cover them too.
     addon_db = database_path
 
@@ -683,6 +683,110 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             bot.reply_to(message, "Scheduled broadcast cancelled.")
         else:
             bot.reply_to(message, "Pending schedule not found.")
+
+    # Read-only project security scanner. It never executes uploaded code.
+    SECURITY_PATTERNS = [
+        (re.compile(r"subprocess\\s*\\.\\s*(?:Popen|run|call)\\s*\\([^\\n]*shell\\s*=\\s*True", re.I),
+         "Shell execution with shell=True"),
+        (re.compile(r"marshal\\.loads\\s*\\(", re.I), "Marshalled bytecode loader"),
+        (re.compile(r"(?:base64\\.b64decode|zlib\\.decompress)\\s*\\([^\\n]*\\)\\s*;?\\s*(?:exec|eval)\\s*\\(", re.I),
+         "Decoded/compressed content passed to dynamic execution"),
+        (re.compile(r"os\\.walk\\s*\\(\\s*['\"]/(?:root|etc|home|proc|sys)", re.I),
+         "Sensitive system directory traversal"),
+        (re.compile(r"requests\\.(?:post|put)\\s*\\([^\\n]*(?:/etc/|/root/|/proc/)", re.I),
+         "Possible system-file exfiltration"),
+        (re.compile(r"multiprocessing\\.Pool\\s*\\(\\s*(?:None|[2-9]\\d{2,})", re.I),
+         "Unusually large process pool"),
+    ]
+    TOKEN_PATTERN = re.compile(r"\\b\\d{6,12}:[A-Za-z0-9_-]{25,}\\b")
+
+    def scan_project_tree(project_path):
+        findings = []
+        scanned = 0
+        total_bytes = 0
+        skipped = 0
+        for root, dirs, files in os.walk(project_path):
+            dirs[:] = [d for d in dirs if d not in {".venv", "venv", "node_modules", ".git", "__pycache__"}]
+            for filename in files:
+                if not filename.lower().endswith((".py", ".js")):
+                    continue
+                full = os.path.join(root, filename)
+                try:
+                    size = os.path.getsize(full)
+                    if size > 2 * 1024 * 1024 or total_bytes + size > 12 * 1024 * 1024:
+                        skipped += 1
+                        continue
+                    with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                        code = fh.read()
+                    scanned += 1
+                    total_bytes += size
+                    relative = os.path.relpath(full, project_path)
+                    for pattern, description in SECURITY_PATTERNS:
+                        if pattern.search(code):
+                            findings.append("%s: %s" % (relative, description))
+                    if TOKEN_PATTERN.search(code):
+                        findings.append("%s: Possible hard-coded Telegram bot token (value hidden)" % relative)
+                    if filename.lower().endswith(".py"):
+                        try:
+                            import ast
+                            tree = ast.parse(code, filename=relative)
+                            for node in ast.walk(tree):
+                                if isinstance(node, ast.Call):
+                                    func = node.func
+                                    if isinstance(func, ast.Name) and func.id in {"eval", "exec"} and node.args:
+                                        arg = node.args[0]
+                                        if isinstance(arg, (ast.Call, ast.Attribute, ast.Subscript)):
+                                            findings.append("%s:%s: Dynamic %s() call" %
+                                                            (relative, getattr(node, "lineno", "?"), func.id))
+                                    if isinstance(func, ast.Name) and func.id == "__import__" and node.args:
+                                        if isinstance(node.args[0], ast.Constant) and node.args[0].value == "os":
+                                            findings.append("%s:%s: Dynamic __import__('os')" %
+                                                            (relative, getattr(node, "lineno", "?")))
+                        except SyntaxError as exc:
+                            findings.append("%s: Python syntax error at line %s" % (relative, exc.lineno))
+                except (OSError, UnicodeError):
+                    skipped += 1
+        return scanned, total_bytes, skipped, list(dict.fromkeys(findings))
+
+    @bot.message_handler(commands=["scanproject"])
+    def scan_project_cmd(message):
+        parts = (message.text or "").split(maxsplit=2)
+        if len(parts) == 2:
+            uid, project_name = message.from_user.id, parts[1]
+        elif len(parts) == 3 and message.from_user.id == owner_id and parts[1].isdigit():
+            uid, project_name = int(parts[1]), parts[2]
+        else:
+            bot.reply_to(message, "Use: /scanproject PROJECT_NAME (owner: /scanproject USER_ID PROJECT_NAME)")
+            return
+        if not upload_dir:
+            bot.reply_to(message, "Project scanner is not configured.")
+            return
+        if not project_name or project_name in {".", ".."} or os.path.basename(project_name) != project_name or "/" in project_name or "\\\\" in project_name:
+            bot.reply_to(message, "Invalid project name.")
+            return
+        if message.from_user.id != owner_id and uid != message.from_user.id:
+            bot.reply_to(message, "You can scan only your own projects.")
+            return
+        with sqlite3.connect(database_path, timeout=20) as db:
+            exists = db.execute("SELECT 1 FROM user_files WHERE user_id=? AND project_name=?",
+                                (uid, project_name)).fetchone()
+        if not exists:
+            bot.reply_to(message, "Approved project not found.")
+            return
+        project_path = os.path.abspath(os.path.join(upload_dir, str(uid), project_name))
+        if os.path.commonpath([os.path.abspath(upload_dir), project_path]) != os.path.abspath(upload_dir) or not os.path.isdir(project_path):
+            bot.reply_to(message, "Project directory not found or invalid.")
+            return
+        bot.reply_to(message, "🔎 Scanning project files (read-only; no code will be executed)…")
+        scanned, total_bytes, skipped, findings = scan_project_tree(project_path)
+        status = "⚠️ Findings need manual review" if findings else "✅ No matching high-risk patterns found"
+        lines = [status, "Files scanned: %s | Size: %.1f KB | Skipped: %s" %
+                 (scanned, total_bytes / 1024, skipped)]
+        lines.extend("• " + item[:220] for item in findings[:12])
+        if len(findings) > 12:
+            lines.append("…and %s more finding(s)." % (len(findings) - 12))
+        lines.append("Note: static scanning can miss threats and can flag legitimate code; it is not a sandbox or safety guarantee.")
+        bot.reply_to(message, "\\n".join(lines)[:3900])
 
     # GitHub repository tools use environment-only credentials. Tokens are never
     # accepted in chat or persisted to the database.
