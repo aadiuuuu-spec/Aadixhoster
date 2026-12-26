@@ -746,10 +746,10 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if not rows:
             bot.reply_to(message, "No webhook endpoints configured.")
             return
-        bot.reply_to(message, "\\n".join(
+        bot.reply_to(message, "\n".join(
             "#%s | %s | %s" % (r["id"], "enabled" if r["enabled"] else "disabled", r["url"][:180])
             for r in rows
-        ) + "\\nDelete with /webhook_delete ID")
+        ) + "\nDelete with /webhook_delete ID")
 
     @bot.message_handler(commands=["webhook_delete"])
     def webhook_delete_cmd(message):
@@ -1088,7 +1088,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             body.append("#%s · User %s · %.2f · %s days" % (row["id"],row["user_id"],row["amount"],row["days"]))
             body.append("%s: %s" % (row["method"],row["reference"][:100]))
         if not rows: body.append("No pending payment requests.")
-        _dash_show(call, "\\n".join(body), markup)
+        _dash_show(call, "\n".join(body), markup)
 
     def dashboard_payment_decision(call):
         if not _dash_owner(call): return
@@ -1115,7 +1115,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
               "request=%s; user=%s" % (request_id,row["user_id"]))
         try:
             if approve:
-                bot.send_message(row["user_id"], "✅ Payment approved. Subscription extended by %s days.\\nExpiry: %s" % (row["days"],expiry[:10]))
+                bot.send_message(row["user_id"], "✅ Payment approved. Subscription extended by %s days.\nExpiry: %s" % (row["days"],expiry[:10]))
             else:
                 bot.send_message(row["user_id"], "❌ Payment request #%s was rejected. Contact support if you need help." % request_id)
         except Exception: pass
@@ -1128,7 +1128,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         if not _dash_owner(call): return
         with dbopen() as db:
             rows=db.execute("SELECT actor,action,detail,created_at FROM audit ORDER BY id DESC LIMIT 15").fetchall()
-        body="🧾 RECENT AUDIT EVENTS\\n\\n"+("\\n\\n".join("%s · %s\\n%s\\n%s"%(r["created_at"][:16],r["actor"],r["action"],r["detail"][:140]) for r in rows) or "No audit events yet.")
+        body="🧾 RECENT AUDIT EVENTS\n\n"+("\n\n".join("%s · %s\n%s\n%s"%(r["created_at"][:16],r["actor"],r["action"],r["detail"][:140]) for r in rows) or "No audit events yet.")
         markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
         _dash_show(call,body,markup)
 
@@ -1142,7 +1142,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 markup.row(types.InlineKeyboardButton("✖ Cancel #%s"%row["id"],callback_data="addon_schedule_cancel_%s"%row["id"]))
         markup.add(types.InlineKeyboardButton("➕ Schedule Broadcast",callback_data="addon_schedule_add"),
                    types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        body="🗓 SCHEDULED BROADCASTS\\n\\n"+("\\n\\n".join("#%s · %s · %s\\n%s"%(r["id"],r["status"],r["run_at"],r["body"][:120]) for r in rows) or "No scheduled broadcasts.")
+        body="🗓 SCHEDULED BROADCASTS\n\n"+("\n\n".join("#%s · %s · %s\n%s"%(r["id"],r["status"],r["run_at"],r["body"][:120]) for r in rows) or "No scheduled broadcasts.")
         _dash_show(call,body,markup)
 
     def dashboard_schedule_cancel(call):
@@ -1159,7 +1159,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
     def dashboard_schedule_add(call):
         if not _dash_owner(call): return
         bot.answer_callback_query(call.id)
-        prompt=bot.send_message(call.message.chat.id,"Send: YYYY-MM-DD HH:MM | announcement\\nUse server local time. /cancel to abort.")
+        prompt=bot.send_message(call.message.chat.id,"Send: YYYY-MM-DD HH:MM | announcement\nUse server local time. /cancel to abort.")
         def receive(message):
             raw=(message.text or "").strip()
             if raw.lower()=="/cancel": bot.reply_to(message,"Schedule creation cancelled."); return
@@ -1183,7 +1183,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         markup.row(types.InlineKeyboardButton("➕ Add Webhook",callback_data="addon_webhook_add"),
                    types.InlineKeyboardButton("🧪 Test Webhooks",callback_data="addon_webhook_test"))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        body="🔗 WEBHOOK ENDPOINTS\\n\\n"+("\\n".join("#%s · %s\\n%s"%(r["id"],"enabled" if r["enabled"] else "disabled",r["url"][:170]) for r in rows) or "No webhooks configured.")
+        body="🔗 WEBHOOK ENDPOINTS\n\n"+("\n".join("#%s · %s\n%s"%(r["id"],"enabled" if r["enabled"] else "disabled",r["url"][:170]) for r in rows) or "No webhooks configured.")
         _dash_show(call,body,markup)
 
     def dashboard_webhook_delete(call):
@@ -1223,7 +1223,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             markup.row(types.InlineKeyboardButton("🗑 Delete %s"%row["code"][:18],callback_data="addon_coupon_delete_"+row["code"]))
         markup.row(types.InlineKeyboardButton("➕ Create Coupon",callback_data="addon_coupon_add"),
                    types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        body="🎟 COUPONS\\n\\n"+("\\n".join("%s · %s days · %s/%s uses · expires %s"%(r["code"],r["days"],r["uses"],r["max_uses"] or "∞",(r["expires_at"] or "never")[:10]) for r in rows) or "No coupons configured.")
+        body="🎟 COUPONS\n\n"+("\n".join("%s · %s days · %s/%s uses · expires %s"%(r["code"],r["days"],r["uses"],r["max_uses"] or "∞",(r["expires_at"] or "never")[:10]) for r in rows) or "No coupons configured.")
         _dash_show(call,body,markup)
 
     def dashboard_coupon_delete(call):
@@ -1237,7 +1237,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
     def dashboard_coupon_add(call):
         if not _dash_owner(call): return
         bot.answer_callback_query(call.id)
-        prompt=bot.send_message(call.message.chat.id,"Send: CODE DAYS [MAX_USES] [YYYY-MM-DD]\\nExample: WELCOME30 30 100 2027-12-31\\n/cancel to abort.")
+        prompt=bot.send_message(call.message.chat.id,"Send: CODE DAYS [MAX_USES] [YYYY-MM-DD]\nExample: WELCOME30 30 100 2027-12-31\n/cancel to abort.")
         def receive(message):
             raw=(message.text or "").strip()
             if raw.lower()=="/cancel": bot.reply_to(message,"Cancelled."); return
@@ -1263,7 +1263,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             markup.row(types.InlineKeyboardButton("✉ Reply #%s"%row["id"],callback_data="addon_ticket_reply_%s"%row["id"]),
                        types.InlineKeyboardButton("✔ Close #%s"%row["id"],callback_data="addon_ticket_close_%s"%row["id"]))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        body="🎫 OPEN SUPPORT TICKETS\\n\\n"+("\\n\\n".join("#%s · User %s · %s\\n%s"%(r["id"],r["user_id"],r["created_at"][:16],r["body"][:220]) for r in rows) or "No open tickets.")
+        body="🎫 OPEN SUPPORT TICKETS\n\n"+("\n\n".join("#%s · User %s · %s\n%s"%(r["id"],r["user_id"],r["created_at"][:16],r["body"][:220]) for r in rows) or "No open tickets.")
         _dash_show(call,body,markup)
 
     def dashboard_ticket_action(call):
@@ -1286,7 +1286,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             body=(message.text or "").strip()
             if body.lower()=="/cancel": bot.reply_to(message,"Reply cancelled."); return
             try:
-                bot.send_message(row["user_id"],"Support reply for ticket #%s:\\n\\n%s"%(ticket_id,body[:3000]))
+                bot.send_message(row["user_id"],"Support reply for ticket #%s:\n\n%s"%(ticket_id,body[:3000]))
                 audit(owner_id,"ticket_replied",str(ticket_id)); bot.reply_to(message,"✅ Reply delivered.")
             except Exception as exc: bot.reply_to(message,"Delivery failed: %s"%str(exc)[:160])
         bot.register_next_step_handler(prompt,receive)
@@ -1294,7 +1294,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
     def dashboard_github_status(call):
         if not _dash_owner(call): return
         ok,detail=github_repo_ready()
-        text_body="🐙 GITHUB BACKUP STATUS\\n\\nRepository: %s\\nToken: %s\\n\\n%s"%(
+        text_body="🐙 GITHUB BACKUP STATUS\n\nRepository: %s\nToken: %s\n\n%s"%(
             os.environ.get("GITHUB_REPOSITORY","not configured"),
             "configured" if os.environ.get("GITHUB_TOKEN") else "missing",
             str(detail)[:700] if not ok else "Connection and repository access are ready.")
@@ -1338,7 +1338,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
         for kind in ("users","projects","payments","audit"):
             markup.add(types.InlineKeyboardButton("📤 Export "+kind.title(),callback_data="addon_export_"+kind))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        _dash_show(call,"📤 DATA EXPORT\\nChoose which CSV you want to download.",markup)
+        _dash_show(call,"📤 DATA EXPORT\nChoose which CSV you want to download.",markup)
 
     def dashboard_export_file(call):
         if not _dash_owner(call): return

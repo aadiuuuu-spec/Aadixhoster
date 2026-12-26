@@ -103,7 +103,7 @@ YOUR_USERNAME = os.environ.get('YOUR_USERNAME', '@Chocopie_paglu')
 UPDATES_CHANNEL = os.environ.get('UPDATES_CHANNEL', '@Aadixbots')
 SUPPORT_GROUP_ID = os.environ.get('SUPPORT_GROUP_ID', '-1004445995145').strip()
 SUPPORT_GROUP_URL = os.environ.get('SUPPORT_GROUP_URL', 'https://t.me/Aadixbots').strip()
-START_IMAGE_URL = 'https://raw.githubusercontent.com/aadiuuuu-spec/Aadi-Hosting-/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg'
+START_IMAGE_URL = 'https://raw.githubusercontent.com/aadiuuuu-spec/Aadixhoster/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg'
 
 # Portable persistent storage: set DATA_DIR to a mounted persistent directory
 # on any provider; otherwise data is stored beside this script.
@@ -378,12 +378,64 @@ def md_escape(text):
     return text
 
 def get_user_folder(user_id, project_name=None):
-    if project_name:
-        user_folder = os.path.join(UPLOAD_BOTS_DIR, str(user_id), str(project_name))
-    else:
-        user_folder = os.path.join(UPLOAD_BOTS_DIR, str(user_id))
+    from path_safety import safe_project_directory
+    user_folder = safe_project_directory(UPLOAD_BOTS_DIR, user_id, project_name)
     os.makedirs(user_folder, exist_ok=True)
     return user_folder
+
+
+def get_user_file_path(user_id, project_name, file_name, allow_nested=False):
+    from path_safety import safe_project_file
+    return safe_project_file(
+        UPLOAD_BOTS_DIR, user_id, project_name, file_name,
+        allow_nested=allow_nested,
+    )
+
+
+def _project_callback_token(user_id, project_name):
+    raw = "project:%s:%s" % (int(user_id), str(project_name))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _resolve_project_callback_token(token):
+    for owner_id, projects in list(user_files.items()):
+        for project_name, _main_file, _file_type in list(projects):
+            if _project_callback_token(owner_id, project_name) == token:
+                return int(owner_id), project_name
+    return None
+
+
+def _pending_upload_callback_token(user_id, project_name, kind):
+    raw = "pending:%s:%s:%s" % (kind, int(user_id), str(project_name))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _pending_upload_callback_data(action, user_id, project_name, kind):
+    return "%s_%s" % (action, _pending_upload_callback_token(user_id, project_name, kind))
+
+
+def _resolve_pending_upload_callback(call, action, kind):
+    payload = call.data[len(action) + 1:]
+    user_id_raw, separator, legacy_project = payload.partition("_")
+    if separator and user_id_raw.isdigit():
+        return int(user_id_raw), legacy_project
+    pool = pending_script_files if kind == "script" else pending_zip_files
+    for owner_id, entries in list(pool.items()):
+        for project_name in list(entries):
+            if payload == _pending_upload_callback_token(owner_id, project_name, kind):
+                return int(owner_id), project_name
+    return None
+
+
+def _resolve_project_callback(call, token_prefix, legacy_prefix):
+    if call.data.startswith(token_prefix):
+        return _resolve_project_callback_token(call.data[len(token_prefix):])
+    if not call.data.startswith(legacy_prefix):
+        return None
+    _prefix, owner_id_raw, project_name = call.data.split("_", 2)
+    if not owner_id_raw.isdigit():
+        return None
+    return int(owner_id_raw), project_name
 
 def get_user_file_limit(user_id):
     if user_id == OWNER_ID:
@@ -1863,24 +1915,26 @@ def create_reply_keyboard_main_menu(user_id):
 def create_control_buttons(script_owner_id, project_name, is_running=True, back_callback='check_files'):
     markup = types.InlineKeyboardMarkup(row_width=2)
     if is_running:
+        token = _project_callback_token(script_owner_id, project_name)
         markup.row(
-            _inline_button("🔴 Stop", callback_data=f'stop_{script_owner_id}_{project_name}'),
-            _inline_button("🔄 Restart", callback_data=f'restart_{script_owner_id}_{project_name}')
+            _inline_button("🔴 Stop", callback_data=f'stopp_{token}'),
+            _inline_button("🔄 Restart", callback_data=f'restartp_{token}')
         )
         markup.row(
-            _inline_button("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}'),
-            _inline_button("📜 Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
+            _inline_button("🗑️ Delete", callback_data=f'deletep_{token}'),
+            _inline_button("📜 Logs", callback_data=f'logsp_{token}')
         )
     else:
+        token = _project_callback_token(script_owner_id, project_name)
         markup.row(
-            _inline_button("🟢 Start", callback_data=f'start_{script_owner_id}_{project_name}'),
-            _inline_button("🗑️ Delete", callback_data=f'delete_{script_owner_id}_{project_name}')
+            _inline_button("🟢 Start", callback_data=f'startp_{token}'),
+            _inline_button("🗑️ Delete", callback_data=f'deletep_{token}')
         )
         markup.row(
-            _inline_button("📜 View Logs", callback_data=f'logs_{script_owner_id}_{project_name}')
+            _inline_button("📜 View Logs", callback_data=f'logsp_{token}')
         )
     markup.row(
-        _inline_button("✏️ Change Main File", callback_data=f'changemain_{script_owner_id}_{project_name}')
+        _inline_button("✏️ Change Main File", callback_data=f'changemainp_{_project_callback_token(script_owner_id, project_name)}')
     )
     back_label = "🔙 Back to Projects" if back_callback == 'check_files' else "🔙 Back to User's Projects"
     markup.add(_inline_button(back_label, callback_data=back_callback))
@@ -1929,12 +1983,12 @@ def _dashboard_text(user_id):
                   if info.get("process") and info["process"].poll() is None)
     total_projects = sum(len(items) for items in user_files.values())
     role = "OWNER" if user_id == OWNER_ID else "ADMIN"
-    return ("👑 *AadiXHost Control Center*\\n"
-            f"🔐 Role: *{role}*\\n"
-            f"👥 Registered users: *{len(active_users)}*\\n"
-            f"📦 Saved projects: *{total_projects}*\\n"
-            f"🟢 Running processes: *{running}*\\n"
-            f"🧑‍💻 Admin accounts: *{len(admin_ids)}*\\n\\n"
+    return ("👑 *AadiXHost Control Center*\n"
+            f"🔐 Role: *{role}*\n"
+            f"👥 Registered users: *{len(active_users)}*\n"
+            f"📦 Saved projects: *{total_projects}*\n"
+            f"🟢 Running processes: *{running}*\n"
+            f"🧑‍💻 Admin accounts: *{len(admin_ids)}*\n\n"
             "Choose a section below to manage the hosting service.")
 
 
@@ -1976,14 +2030,14 @@ def _dashboard_user_queue(call):
     bot.answer_callback_query(call.id)
     markup = types.InlineKeyboardMarkup()
     markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
-    bot.edit_message_text("👥 *Pending User Approvals*\\nWaiting: %s\\n\\nEach approved user must still have each project approved separately." % len(rows),
+    bot.edit_message_text("👥 *Pending User Approvals*\nWaiting: %s\n\nEach approved user must still have each project approved separately." % len(rows),
                           call.message.chat.id, call.message.message_id,
                           reply_markup=markup, parse_mode="Markdown")
     for uid, created_at in rows:
         row_markup = types.InlineKeyboardMarkup()
         row_markup.row(_inline_button("✅ Approve", callback_data="ua_%s" % uid),
                        _inline_button("❌ Reject", callback_data="ur_%s" % uid))
-        bot.send_message(call.message.chat.id, "User: %s\\nSubmitted: %s\\nStatus: PENDING" %
+        bot.send_message(call.message.chat.id, "User: %s\nSubmitted: %s\nStatus: PENDING" %
                          (uid, (created_at or "")[:16]), reply_markup=row_markup)
 
 
@@ -2004,7 +2058,7 @@ def _dashboard_project_queue(call):
     bot.answer_callback_query(call.id)
     markup = types.InlineKeyboardMarkup()
     markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
-    bot.edit_message_text("📦 *Pending Project Approvals*\\nWaiting: %s\\n\\nA project can run only after its owner account and this project are approved." % len(rows),
+    bot.edit_message_text("📦 *Pending Project Approvals*\nWaiting: %s\n\nA project can run only after its owner account and this project are approved." % len(rows),
                           call.message.chat.id, call.message.message_id,
                           reply_markup=markup, parse_mode="Markdown")
     for uid, project_name, created_at in rows:
@@ -2013,7 +2067,7 @@ def _dashboard_project_queue(call):
         pending_project_callback_map[token] = (int(uid), project_name)
         row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s" % token),
                        _inline_button("❌ Reject Project", callback_data="pr_%s" % token))
-        bot.send_message(call.message.chat.id, "User: %s\\nProject: %s\\nSubmitted: %s\\nStatus: PENDING" %
+        bot.send_message(call.message.chat.id, "User: %s\nProject: %s\nSubmitted: %s\nStatus: PENDING" %
                          (uid, project_name, (created_at or "")[:16]), reply_markup=row_markup)
 
 
@@ -2028,10 +2082,10 @@ def _show_wallet_dashboard(call):
     markup.row(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
     bot.answer_callback_query(call.id)
     bot.edit_message_text(
-        "💳 *Wallet Management*\\n\\n"
-        "Choose an action. Adjustments are recorded in the ledger and the user is notified.\\n\\n"
-        "• Credit adds funds to a user's balance.\\n"
-        "• Debit subtracts funds only when sufficient balance exists.\\n"
+        "💳 *Wallet Management*\n\n"
+        "Choose an action. Adjustments are recorded in the ledger and the user is notified.\n\n"
+        "• Credit adds funds to a user's balance.\n"
+        "• Debit subtracts funds only when sufficient balance exists.\n"
         "• History shows recent wallet transactions.",
         call.message.chat.id, call.message.message_id,
         reply_markup=markup, parse_mode="Markdown"
@@ -2046,9 +2100,9 @@ def _dashboard_wallet_adjustment_prompt(call, action):
     label = "Credit" if action == "credit" else "Debit"
     prompt = bot.send_message(
         call.message.chat.id,
-        "➕ *Credit wallet*\\nSend: USER_ID AMOUNT [reason]\\nExample: 123456789 50 Welcome bonus\\n/cancel to abort."
+        "➕ *Credit wallet*\nSend: USER_ID AMOUNT [reason]\nExample: 123456789 50 Welcome bonus\n/cancel to abort."
         if action == "credit" else
-        "➖ *Debit wallet*\\nSend: USER_ID AMOUNT [reason]\\nExample: 123456789 25 Service adjustment\\n/cancel to abort.",
+        "➖ *Debit wallet*\nSend: USER_ID AMOUNT [reason]\nExample: 123456789 25 Service adjustment\n/cancel to abort.",
         parse_mode="Markdown"
     )
     bot.register_next_step_handler(prompt, lambda message: _process_dashboard_wallet_adjustment(message, action))
@@ -2104,10 +2158,10 @@ def _process_dashboard_wallet_adjustment(message, action):
             row = db.execute("SELECT balance FROM wallets WHERE user_id=?", (target_id,)).fetchone()
             new_balance = float(row[0]) if row else 0.0
         verb = "credited" if action == "credit" else "debited"
-        bot.reply_to(message, "Wallet %s successfully.\\nUser: %s\\nAmount: %.2f\\nNew balance: %.2f\\nReason: %s" %
+        bot.reply_to(message, "Wallet %s successfully.\nUser: %s\nAmount: %.2f\nNew balance: %.2f\nReason: %s" %
                      (verb, target_id, amount, new_balance, note))
         try:
-            bot.send_message(target_id, "Your wallet was %s by %.2f.\\nNew balance: %.2f\\nReason: %s" %
+            bot.send_message(target_id, "Your wallet was %s by %.2f.\nNew balance: %.2f\nReason: %s" %
                              (verb, amount, new_balance, note))
         except Exception:
             logger.info("Wallet notification could not be delivered to user %s", target_id)
@@ -2121,7 +2175,7 @@ def _dashboard_wallet_history_prompt(call):
         bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
         return
     bot.answer_callback_query(call.id)
-    prompt = bot.send_message(call.message.chat.id, "Send the numeric Telegram USER_ID to view the latest 15 wallet transactions.\\n/cancel to abort.")
+    prompt = bot.send_message(call.message.chat.id, "Send the numeric Telegram USER_ID to view the latest 15 wallet transactions.\n/cancel to abort.")
     bot.register_next_step_handler(prompt, _process_dashboard_wallet_history)
 
 
@@ -2147,10 +2201,10 @@ def _process_dashboard_wallet_history(message):
         if not rows:
             bot.reply_to(message, "No wallet transactions found for user %s. Current balance: %.2f" % (target_id, balance))
             return
-        lines = ["Wallet History\\nUser: %s\\nCurrent balance: %.2f\\n" % (target_id, balance)]
+        lines = ["Wallet History\nUser: %s\nCurrent balance: %.2f\n" % (target_id, balance)]
         for amount, kind, note, created_at in rows:
-            lines.append("• %s · %+.2f · %s\\n  %s" % (kind, float(amount), note, created_at))
-        bot.reply_to(message, "\\n".join(lines))
+            lines.append("• %s · %+.2f · %s\n  %s" % (kind, float(amount), note, created_at))
+        bot.reply_to(message, "\n".join(lines))
     except sqlite3.Error:
         logger.exception("Dashboard wallet history failed")
         bot.reply_to(message, "Could not load wallet history because of a database error.")
@@ -2162,19 +2216,19 @@ def _show_dashboard_section(call, section):
         bot.answer_callback_query(call.id, 'Admin permissions required.', show_alert=True)
         return
     pages = {
-        "users": ("👥 *Users & Access*\\nManage users, account access and restrictions.",
+        "users": ("👥 *Users & Access*\nManage users, account access and restrictions.",
                   [("👥 User Management", "user_management"), ("🧾 Pending User Approvals", "dash_userqueue")]),
-        "projects": ("📦 *Projects & Reviews*\\nReview uploads and saved projects before execution.",
+        "projects": ("📦 *Projects & Reviews*\nReview uploads and saved projects before execution.",
                      [("📋 Pending Uploads", "pending_files"), ("📦 Saved Project Queue", "dash_projectqueue"), ("▶️ Run Approved Scripts", "run_all_scripts")]),
-        "operations": ("⚙️ *Bot Operations*\\nControl availability, announcements and force-join requirements.",
+        "operations": ("⚙️ *Bot Operations*\nControl availability, announcements and force-join requirements.",
                        [("📢 Broadcast", "broadcast"), ("🔒 Lock Bot", "lock_bot"), ("🔓 Unlock Bot", "unlock_bot"), ("📢 Add Force-Join Channel", "channel_add"), ("▶️ Run All Approved Scripts", "run_all_scripts")]),
-        "finance": ("💳 *Plans & Payments*\\nManage subscriptions, payment reviews and wallet operations.",
+        "finance": ("💳 *Plans & Payments*\nManage subscriptions, payment reviews and wallet operations.",
                     [("💳 Subscriptions", "subscription"), ("🧾 Payment Review Queue", "dash_payments"), ("💰 Wallet & Ledger", "dash_wallet"), ("💎 Plan Catalogue", "dash_plans")]),
-        "analytics": ("📊 *Analytics & Monitoring*\\nLive service health, usage, storage and revenue reports.",
+        "analytics": ("📊 *Analytics & Monitoring*\nLive service health, usage, storage and revenue reports.",
                       [("📊 Basic Statistics", "stats"), ("📈 Advanced Analytics", "dash_analyticsx"), ("🖥️ Resource Monitor", "dash_monitorx"), ("🩺 System Diagnostics", "dash_diagnostics"), ("💽 Disk Usage", "dash_disk"), ("💰 Revenue Summary", "dash_revenue")]),
-        "security": ("🛡️ *Security & Settings*\\nAudit events, feature switches and appearance.",
+        "security": ("🛡️ *Security & Settings*\nAudit events, feature switches and appearance.",
                      [("🧾 Audit Log", "dash_audit"), ("🎨 Global Theme", "dash_theme"), ("🛠️ Feature Flags", "dash_features"), ("🧹 Database Cleanup", "dash_janitor")]),
-        "advanced": ("🧩 *Features & Integrations*\\nManage integrations and hosting extensions from buttons.",
+        "advanced": ("🧩 *Features & Integrations*\nManage integrations and hosting extensions from buttons.",
                      [("🗓️ Scheduled Broadcasts", "dash_scheduler"), ("🔗 Webhooks", "dash_webhooks"), ("🐙 GitHub Backup", "dash_github"), ("💎 Plan Catalogue", "dash_plans"), ("📤 CSV Data Export", "dash_export"), ("🎟️ Coupons", "dash_coupons"), ("🎫 Support Tickets", "dash_tickets"), ("🌐 Cloudflare Tunnels", "dash_tunnels"), ("📝 Message Templates", "dash_templates")])
     }
     title, buttons = pages[section]
@@ -2456,52 +2510,23 @@ def process_zip_file(file_content, file_name_zip, user_id, user_folder, message,
     temp_dir = None
     try:
         temp_dir = tempfile.mkdtemp(prefix=f"user_{user_id}_zip_run_")
-        zip_path = os.path.join(temp_dir, file_name_zip)
-        with open(zip_path, 'wb') as f: f.write(file_content)
+        # Never use the Telegram-supplied filename as a filesystem path.
+        zip_path = os.path.join(temp_dir, "upload.zip")
+        with open(zip_path, 'wb') as f:
+            f.write(file_content)
 
-        # Safe extraction
+        # Validate paths, entry types, file counts and expanded sizes before extraction.
+        from archive_safety import flatten_single_root_directory, safe_extract_zip
         with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-            for member in zip_ref.infolist():
-                member_path = os.path.abspath(os.path.join(temp_dir, member.filename))
-                if not member_path.startswith(os.path.abspath(temp_dir)):
-                    raise zipfile.BadZipFile(f"Unsafe path: {member.filename}")
-            zip_ref.extractall(temp_dir)
+            safe_extract_zip(zip_ref, temp_dir)
+        flatten_single_root_directory(temp_dir)
 
-        extracted_items = [f for f in os.listdir(temp_dir) if f != file_name_zip]
+        extracted_items = [f for f in os.listdir(temp_dir) if f != "upload.zip"]
         py_files = [f for f in extracted_items if f.endswith('.py')]
         js_files = [f for f in extracted_items if f.endswith('.js')]
-        req_file = 'requirements.txt' if 'requirements.txt' in extracted_items else None
-        pkg_json = 'package.json' if 'package.json' in extracted_items else None
-
-        if req_file:
-            req_path = os.path.join(temp_dir, req_file)
-            bot.send_message(user_id, f"🔄 Installing Python deps from `{req_file}`...", parse_mode='Markdown')
-            try:
-                dep_result = _pip_install_requirements(req_path)
-                if dep_result.returncode != 0:
-                    raise subprocess.CalledProcessError(
-                        dep_result.returncode, dep_result.args,
-                        output=dep_result.stdout, stderr=dep_result.stderr
-                    )
-                bot.send_message(user_id, f"✅ Python deps from `{req_file}` installed.", parse_mode='Markdown')
-            except subprocess.CalledProcessError as e:
-                bot.send_message(user_id, f"❌ Failed to install Python deps.\n```\n{(e.stderr or e.stdout)[:2000]}\n```", parse_mode='Markdown'); return
-            except Exception as e:
-                bot.send_message(user_id, f"❌ Error installing Python deps: {e}"); return
-
-        if pkg_json:
-            bot.send_message(user_id, f"🔄 Installing Node deps from `{pkg_json}`...", parse_mode='Markdown')
-            try:
-                subprocess.run(['npm', 'install'], capture_output=True, text=True,
-                               check=True, cwd=temp_dir, encoding='utf-8',
-                               env=get_clean_env())
-                bot.send_message(user_id, f"✅ Node deps from `{pkg_json}` installed.", parse_mode='Markdown')
-            except FileNotFoundError:
-                bot.send_message(user_id, "❌ `npm` not found.", parse_mode='Markdown'); return
-            except subprocess.CalledProcessError as e:
-                bot.send_message(user_id, f"❌ Failed Node deps.\n```\n{(e.stderr or e.stdout)[:2000]}\n```", parse_mode='Markdown'); return
-            except Exception as e:
-                bot.send_message(user_id, f"❌ Error installing Node deps: {e}"); return
+        # Dependency installation is performed by run_script/run_js_script after
+        # files are moved into the final project directory. This keeps installs
+        # inside the project's own environment and avoids installing twice.
 
         # Determine main script
         if main_file_override:
@@ -2535,7 +2560,16 @@ def process_zip_file(file_content, file_name_zip, user_id, user_folder, message,
             shutil.move(src, dst)
 
         save_user_file(user_id, project_name, main_script_name, file_type)
-        main_script_path = os.path.join(project_folder, main_script_name)
+        from path_safety import safe_relative_file
+        try:
+            safe_relative_file(temp_dir, main_script_name, allow_nested=True)
+        except ValueError:
+            bot.send_message(user_id, "❌ Invalid main file path in ZIP archive.")
+            return
+        main_script_path = get_user_file_path(user_id, project_name, main_script_name, allow_nested=True)
+        if not os.path.isfile(main_script_path):
+            bot.send_message(user_id, "❌ Selected main file was not found inside the extracted project.")
+            return
         bot.send_message(user_id, f"✅ Project `{project_name}` extracted. Starting `{main_script_name}`...", parse_mode='Markdown')
         if file_type == 'py':
             threading.Thread(target=run_script, args=(main_script_path, user_id, project_folder, project_name, message)).start()
@@ -2604,11 +2638,7 @@ def _logic_send_welcome(message):
             _referral_processor(message)
     except Exception:
         logger.exception("Referral start processing failed")
-    if user_id != OWNER_ID and get_user_access_status(user_id) != "approved":
-        try:
-            bot.send_message(chat_id, "🔐 Your account is awaiting owner approval. You can submit projects, but they cannot run until your account and each project are approved.")
-        except Exception:
-            pass
+    access_status = "Approved" if user_id == OWNER_ID or get_user_access_status(user_id) == "approved" else "Pending owner review"
     # Re-register users who exist in DB (have files) but not in active_users in memory
     # This happens when the bot is restarted without persistent state in memory
     if user_id not in active_users:
@@ -2663,16 +2693,17 @@ def _logic_send_welcome(message):
 
     welcome_msg = _ui_card(
         "Aadi X Host",
-        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome back!\n\n"
+        f"👋 Hey <b>{html.escape(str(user_name or 'User'))}</b>, welcome to Aadi X Host!\n\n"
         f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
         f"✳️ <b>Username:</b> <code>@{html.escape(str(user_username or 'Not set'))}</code>\n"
-        f"🏖️ <b>Rank:</b> {html.escape(user_status)}{expiry_info}\n"
+        f"🏷️ <b>Account:</b> {html.escape(user_status)}{expiry_info}\n"
+        f"🔐 <b>Access:</b> {html.escape(access_status)}\n"
         f"📁 <b>Projects:</b> <code>{current_files} / {html.escape(limit_str)}</code>\n\n"
-        f"⚡ <b>What can I do for you?</b>\n"
-        f"› Upload <code>.py</code> / <code>.js</code> scripts or <code>.zip</code> archives\n"
-        f"› Run &amp; manage your bots 24/7\n"
-        f"› Auto-install missing packages",
-        footer="Tap a button below to get started."
+        f"⚡ <b>Hosting at a glance</b>\n"
+        f"› Upload Python, Node.js or ZIP projects\n"
+        f"› Start, stop, restart and view project logs\n"
+        f"› Install project dependencies automatically",
+        footer="Choose an option from the menu below."
     )
     main_reply_markup = create_reply_keyboard_main_menu(user_id)
     try:
@@ -2741,7 +2772,7 @@ def _logic_check_files(message):
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
-        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
+        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'filep_{_project_callback_token(user_id, project_name)}'))
     text = _ui_card("Your Projects", f"📁 <b>{len(user_files_list)} project(s)</b>\n\nSelect a project below to manage its status, logs and settings.", "Green = running · Red = stopped.")
     bot.reply_to(message, text, reply_markup=markup, parse_mode='HTML')
 
@@ -2946,8 +2977,13 @@ def _logic_run_all_scripts(message_or_call):
         for project_name, main_file, file_type in files_for_user:
             if not is_bot_running(target_user_id, project_name):
                 user_folder = get_user_folder(target_user_id, project_name)
-                file_path = os.path.join(user_folder, main_file)
-                if os.path.exists(file_path):
+                try:
+                    file_path = get_user_file_path(target_user_id, project_name, main_file, allow_nested=True)
+                except ValueError:
+                    skipped_files += 1
+                    logger.warning("Skipping unsafe stored main-file path for %s/%s", target_user_id, project_name)
+                    continue
+                if os.path.isfile(file_path):
                     try:
                         threading.Thread(
                             target=_start_one,
@@ -3010,7 +3046,7 @@ def _show_user_files_admin(message_or_call, target_user_id):
         is_running = is_bot_running(target_user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
         btn_text = f"{status_icon} {project_name}"
-        markup.add(_inline_button(btn_text, callback_data=f'umfile_{target_user_id}_{project_name}'))
+        markup.add(_inline_button(btn_text, callback_data=f'umfilep_{_project_callback_token(target_user_id, project_name)}'))
     bot.send_message(chat_id, f"📂 *Projects for User* `{target_user_id}`:\nTap to manage.", reply_markup=markup, parse_mode='Markdown')
 
 # ============================================================
@@ -3105,14 +3141,8 @@ def execute_broadcast(broadcast_text, photo_id, video_id, caption, admin_chat_id
 # ============================================================
 @bot.message_handler(commands=['start'])
 def command_send_welcome(message):
-    # Referral reward handler runs before the welcome flow registers the user,
-    # so existing users cannot claim a reward by reopening a referral URL.
-    try:
-        referral_handler = ADDON_HANDLERS.get("process_referral_start")
-        if referral_handler:
-            referral_handler(message)
-    except Exception:
-        logger.exception("Referral start handler failed")
+    # _logic_send_welcome processes referral data before registering a new user.
+    # Keep this entry point thin so referral payloads are never processed twice.
     _logic_send_welcome(message)
 
 @bot.message_handler(commands=['help'])
@@ -3130,18 +3160,18 @@ def ping(message):
 
 def _logic_help(message):
     help_msg = (
-        "📖 *AadiXHost Help*\\n"
-        "━━━━━━━━━━━━━━━━━━\\n"
-        "🤖 Host your Telegram bots 24/7. Upload a project, wait for account and project approval, then start it.\\n\\n"
-        "📤 /uploadfile — Submit a .py, .js or .zip project\\n"
-        "📂 /checkfiles — Manage your projects\\n"
-        "📦 /manualinstall — Install a package\\n"
-        "👤 /myinfo — View profile and usage\\n"
-        "🏓 /ping — Check response speed\\n"
+        "📖 *AadiXHost Help*\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🤖 Host your Telegram bots 24/7. Upload a project, wait for account and project approval, then start it.\n\n"
+        "📤 /uploadfile — Submit a .py, .js or .zip project\n"
+        "📂 /checkfiles — Manage your projects\n"
+        "📦 /manualinstall — Install a package\n"
+        "👤 /myinfo — View profile and usage\n"
+        "🏓 /ping — Check response speed\n"
         "❓ /help — Show this guide"
     )
     if message.from_user and message.from_user.id in admin_ids:
-        help_msg += "\\n\\n👑 Admin controls: open /adminpanel for the button dashboard."
+        help_msg += "\n\n👑 Admin controls: open /adminpanel for the button dashboard."
     bot.reply_to(message, help_msg, parse_mode='Markdown')
 
 def _logic_channel_add(message, override_user_id=None):
@@ -3529,6 +3559,13 @@ def process_upload_main_file(message):
         bot.reply_to(message, "⏭️ Skipped — main file will be auto-detected from the archive.")
     else:
         main_file = text
+        try:
+            get_user_file_path(user_id, pending_file_uploads[user_id]['project_name'],
+                               main_file, allow_nested=True)
+        except ValueError:
+            msg = bot.reply_to(message, "⚠️ Main file must be a safe relative path inside the project. Try again, /skip, or /cancel.")
+            bot.register_next_step_handler(msg, process_upload_main_file)
+            return
         if not (main_file.endswith('.py') or main_file.endswith('.js')):
             msg = bot.reply_to(message, "⚠️ Main file must end in `.py` or `.js`.\nTry again, /skip to auto-detect, or /cancel.", parse_mode='Markdown')
             bot.register_next_step_handler(msg, process_upload_main_file)
@@ -3563,7 +3600,11 @@ def _finalize_upload(message, user_id):
         ).start()
     else:
         # Single script file
-        file_path = os.path.join(project_folder, file_name)
+        try:
+            file_path = get_user_file_path(user_id, project_name, file_name, allow_nested=False)
+        except ValueError:
+            bot.send_message(chat_id, "❌ Unsafe file name. Upload a simple .py or .js filename without folders.")
+            return
         with open(file_path, 'wb') as f: f.write(file_content)
         is_safe, security_msg = check_code_security(file_path, file_ext.lstrip('.'))
 
@@ -3577,8 +3618,8 @@ def _finalize_upload(message, user_id):
         save_pending_script_db(user_id, project_name, pending_script_files[user_id][project_name])
         markup = types.InlineKeyboardMarkup()
         markup.row(
-            _inline_button("✅ Approve", callback_data=f"approve_file_{user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_file_{user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_file", user_id, project_name, "script")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_file", user_id, project_name, "script"))
         )
         markup.row(_inline_button("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
         if not is_safe:
@@ -3613,9 +3654,15 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
     temp_dir = None
     try:
         temp_dir = tempfile.mkdtemp(prefix=f"user_{user_id}_zip_")
-        zip_path = os.path.join(temp_dir, file_name_zip)
+        # Telegram document filenames are untrusted display data, never filesystem paths.
+        zip_path = os.path.join(temp_dir, "upload.zip")
         with open(zip_path, 'wb') as f: f.write(file_content)
 
+        # Validate every archive entry and cap expanded sizes before any content scan.
+        from archive_safety import safe_extract_zip
+        scan_dir = os.path.join(temp_dir, "scan")
+        with zipfile.ZipFile(zip_path, 'r') as _archive:
+            safe_extract_zip(_archive, scan_dir)
         is_safe, security_msg = scan_zip_security(zip_path)
 
         all_found = []
@@ -3646,8 +3693,8 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
 
         markup_approval = types.InlineKeyboardMarkup()
         markup_approval.row(
-            _inline_button("✅ Approve", callback_data=f"approve_zip_{user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_zip_{user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_zip", user_id, project_name, "zip")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_zip", user_id, project_name, "zip"))
         )
         markup_approval.row(_inline_button("📋 View in Pending Files", callback_data=f"pending_user_{user_id}"))
 
@@ -3702,6 +3749,14 @@ def handle_callbacks(call):
     try:
         if data == 'upload': upload_callback(call)
         elif data == 'check_files': check_files_callback(call)
+        elif data.startswith('filep_'): file_control_callback(call)
+        elif data.startswith('umfilep_'): um_file_control_callback(call)
+        elif data.startswith('changemainp_'): change_main_file_callback(call)
+        elif data.startswith('startp_'): start_bot_callback(call)
+        elif data.startswith('stopp_'): stop_bot_callback(call)
+        elif data.startswith('restartp_'): restart_bot_callback(call)
+        elif data.startswith('deletep_'): delete_bot_callback(call)
+        elif data.startswith('logsp_'): logs_bot_callback(call)
         elif data.startswith('file_'): file_control_callback(call)
         elif data.startswith('umfile_'): um_file_control_callback(call)
         elif data.startswith('changemain_'): change_main_file_callback(call)
@@ -3805,8 +3860,11 @@ def owner_required_callback(call, func_to_run):
 def change_main_file_callback(call):
     """Let the user change the main file of an existing project."""
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "changemainp_", "changemain_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         if not (requesting_user_id == script_owner_id or requesting_user_id == OWNER_ID):
             bot.answer_callback_query(call.id, "⚠️ Permission denied.", show_alert=True); return
@@ -3842,8 +3900,13 @@ def process_change_main_file(message, script_owner_id, project_name, original_ms
         bot.register_next_step_handler(msg, process_change_main_file, script_owner_id, project_name, original_msg)
         return
     project_folder = get_user_folder(script_owner_id, project_name)
-    new_file_path = os.path.join(project_folder, new_main_file)
-    if not os.path.exists(new_file_path):
+    try:
+        new_file_path = get_user_file_path(script_owner_id, project_name, new_main_file, allow_nested=True)
+    except ValueError:
+        msg = bot.reply_to(message, "⚠️ Main file must be a safe relative path inside the project. Try again or /cancel.")
+        bot.register_next_step_handler(msg, process_change_main_file, script_owner_id, project_name, original_msg)
+        return
+    if not os.path.isfile(new_file_path):
         msg = bot.reply_to(message,
             f"⚠️ `{new_main_file}` not found inside project `{project_name}`.\n"
             f"Make sure the file was uploaded as part of the project. Try again or /cancel.",
@@ -3899,7 +3962,7 @@ def check_files_callback(call):
     for project_name, main_file, file_type in sorted(user_files_list):
         is_running = is_bot_running(user_id, project_name)
         status_icon = "🟢" if is_running else "🔴"
-        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'file_{user_id}_{project_name}'))
+        markup.add(_inline_button(f"{status_icon} {project_name}", callback_data=f'filep_{_project_callback_token(user_id, project_name)}'))
     markup.add(_inline_button("🔙 Back to Main", callback_data='back_to_main'))
     try:
         bot.edit_message_text("📂 *Your projects:*\nTap to manage.", chat_id, call.message.message_id,
@@ -3910,8 +3973,11 @@ def check_files_callback(call):
 def file_control_callback(call):
     """File control panel opened from Check Files — back button returns to own file list."""
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "filep_", "file_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
             bot.answer_callback_query(call.id, "⚠️ You can only manage your own projects.", show_alert=True)
@@ -3947,8 +4013,11 @@ def file_control_callback(call):
 def um_file_control_callback(call):
     """File control panel opened from User Management — back button returns to that user's file panel."""
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "umfilep_", "umfile_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open the user project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         if requesting_user_id not in admin_ids:
             bot.answer_callback_query(call.id, "⚠️ Admin only.", show_alert=True); return
@@ -3985,8 +4054,11 @@ def start_bot_callback(call):
         if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
             bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
             return
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "startp_", "start_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id == OWNER_ID):
@@ -4003,8 +4075,12 @@ def start_bot_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Project not found.", show_alert=True); check_files_callback(call); return
         _, main_file, file_type = file_info
         user_folder = get_user_folder(script_owner_id, project_name)
-        file_path = os.path.join(user_folder, main_file)
-        if not os.path.exists(file_path):
+        try:
+            file_path = get_user_file_path(script_owner_id, project_name, main_file, allow_nested=True)
+        except ValueError:
+            bot.answer_callback_query(call.id, "⚠️ Unsafe main-file path; re-upload the project.", show_alert=True)
+            return
+        if not os.path.isfile(file_path):
             bot.answer_callback_query(call.id, f"⚠️ Main file `{main_file}` missing! Re-upload.", show_alert=True)
             remove_user_file_db(script_owner_id, project_name); check_files_callback(call); return
         if is_bot_running(script_owner_id, project_name):
@@ -4050,8 +4126,11 @@ def start_bot_callback(call):
 
 def stop_bot_callback(call):
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "stopp_", "stop_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4096,8 +4175,11 @@ def restart_bot_callback(call):
         if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
             bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
             return
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "restartp_", "restart_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4112,7 +4194,11 @@ def restart_bot_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Project not found.", show_alert=True); check_files_callback(call); return
         _, main_file, file_type = file_info
         user_folder = get_user_folder(script_owner_id, project_name)
-        file_path = os.path.join(user_folder, main_file)
+        try:
+            file_path = get_user_file_path(script_owner_id, project_name, main_file, allow_nested=True)
+        except ValueError:
+            bot.answer_callback_query(call.id, "⚠️ Unsafe main-file path; re-upload the project.", show_alert=True)
+            return
         script_key = f"{script_owner_id}_{project_name}"
         if not os.path.exists(file_path):
             bot.answer_callback_query(call.id, f"⚠️ Main file `{main_file}` missing! Re-upload.", show_alert=True)
@@ -4151,8 +4237,11 @@ def restart_bot_callback(call):
 
 def delete_bot_callback(call):
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "deletep_", "delete_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4190,8 +4279,11 @@ def delete_bot_callback(call):
 
 def logs_bot_callback(call):
     try:
-        _, script_owner_id_str, project_name = call.data.split('_', 2)
-        script_owner_id = int(script_owner_id_str)
+        resolved = _resolve_project_callback(call, "logsp_", "logs_")
+        if not resolved:
+            bot.answer_callback_query(call.id, "⚠️ Project button expired. Open your project list again.", show_alert=True)
+            return
+        script_owner_id, project_name = resolved
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
@@ -4442,7 +4534,7 @@ def broadcast_init_callback(call):
 def admin_panel_callback(call):
     bot.answer_callback_query(call.id)
     try:
-        bot.edit_message_text("👑 *Admin Accounts*\\nManage trusted admin accounts.",
+        bot.edit_message_text("👑 *Admin Accounts*\nManage trusted admin accounts.",
                               call.message.chat.id, call.message.message_id,
                               reply_markup=create_admin_panel(), parse_mode='Markdown')
     except Exception as e: logger.error(f"Error showing admin panel: {e}")
@@ -4787,7 +4879,7 @@ def _show_user_files_admin_inline(chat_id, message_id, target_user_id):
             status_icon = "🟢" if is_running else "🔴"
             markup.add(_inline_button(
                 f"{status_icon} {project_name}",
-                callback_data=f"umfile_{target_user_id}_{project_name}"
+                callback_data=f"umfilep_{_project_callback_token(target_user_id, project_name)}"
             ))
     markup.row(_inline_button("🔙 Back to All Users", callback_data='all_users'))
     try:
@@ -4919,8 +5011,8 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
         danger_label = "🚨 " if not is_safe else ""
         markup.add(_inline_button(f"📦 {danger_label}{project_name}", callback_data='noop'))
         markup.row(
-            _inline_button("✅ Approve", callback_data=f"approve_file_{target_user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_file_{target_user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_file", target_user_id, project_name, "script")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_file", target_user_id, project_name, "script"))
         )
 
     for project_name, zip_entry in zip_files_dict.items():
@@ -4941,8 +5033,8 @@ def _show_pending_user_files(chat_id, message_id, target_user_id):
         text += f"📦 *Project:* `{project_name}`\n📁 *Archive:* `{file_name_zip}`\n📄 *Main File:* `{main_file or '(auto-detect)'}`\n{zip_safety_line}\n\n"
         markup.add(_inline_button(f"📦 {zip_danger_label}{project_name}", callback_data='noop'))
         markup.row(
-            _inline_button("✅ Approve", callback_data=f"approve_zip_{target_user_id}_{project_name}"),
-            _inline_button("❌ Reject", callback_data=f"reject_zip_{target_user_id}_{project_name}")
+            _inline_button("✅ Approve", callback_data=_pending_upload_callback_data("approve_zip", target_user_id, project_name, "zip")),
+            _inline_button("❌ Reject", callback_data=_pending_upload_callback_data("reject_zip", target_user_id, project_name, "zip"))
         )
 
     markup.row(_inline_button(f"💬 Chat with User {target_user_id}", callback_data=f"chat_user_{target_user_id}"))
@@ -5157,9 +5249,11 @@ def projectqueue_cmd(message):
     for uid, project_name, created_at in rows:
         user_state = get_user_access_status(uid)
         markup = types.InlineKeyboardMarkup()
+        token = hashlib.sha1(("project:%s:%s:%s" % (uid, project_name, time.time_ns())).encode("utf-8")).hexdigest()[:12]
+        pending_project_callback_map[token] = (int(uid), project_name)
         markup.row(
-            _inline_button("✅ Approve project", callback_data="pa_%s_%s" % (uid, project_name)),
-            _inline_button("❌ Reject project", callback_data="pr_%s_%s" % (uid, project_name))
+            _inline_button("✅ Approve project", callback_data="pa_%s" % token),
+            _inline_button("❌ Reject project", callback_data="pr_%s" % token)
         )
         bot.send_message(message.chat.id,
             "User: %s (%s)\nProject: %s\nSubmitted: %s\nUser access: %s\nProject access: PENDING" %
@@ -5244,22 +5338,26 @@ def process_project_access_callback(call, approved):
 # ============================================================
 def process_approve_file(call):
     """Approve a pending .py or .js file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "approve_file", "script")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     if user_id not in pending_script_files or project_name not in pending_script_files[user_id]:
         bot.answer_callback_query(call.id, "❌ Pending entry not found.", show_alert=True); return
     if get_user_access_status(user_id) != "approved":
         bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
         return
     entry = pending_script_files[user_id][project_name]
-    file_path = entry['path']
     file_type = entry['type']
-    main_file = entry.get('main_file', os.path.basename(file_path))
+    main_file = entry.get('main_file') or os.path.basename(entry.get('path', ''))
+    try:
+        file_path = get_user_file_path(user_id, project_name, main_file, allow_nested=False)
+    except ValueError:
+        bot.answer_callback_query(call.id, "❌ Unsafe pending file path. Ask the user to re-upload.", show_alert=True)
+        return
     project_folder = os.path.dirname(file_path)
-    if not os.path.exists(file_path):
+    if not os.path.isfile(file_path):
         bot.answer_callback_query(call.id, "❌ File not found.", show_alert=True); return
     try:
         set_project_access_status(user_id, project_name, "approved",
@@ -5285,11 +5383,11 @@ def process_approve_file(call):
 
 def process_reject_file(call):
     """Reject a pending .py or .js file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "reject_file", "script")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     set_project_access_status(user_id, project_name, "rejected",
                               "Rejected by owner", OWNER_ID)
     running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
@@ -5300,10 +5398,13 @@ def process_reject_file(call):
             logger.exception("Could not stop rejected project %s/%s", user_id, project_name)
     if user_id in pending_script_files and project_name in pending_script_files[user_id]:
         entry = pending_script_files[user_id][project_name]
-        file_path = entry.get('path', '')
-        if file_path and os.path.exists(file_path):
-            try: os.remove(file_path)
-            except Exception as e: logger.error(f"Error deleting rejected file: {e}")
+        main_file = entry.get('main_file') or os.path.basename(entry.get('path', ''))
+        try:
+            file_path = get_user_file_path(user_id, project_name, main_file, allow_nested=False)
+            if os.path.isfile(file_path):
+                os.remove(file_path)
+        except (OSError, ValueError) as e:
+            logger.warning("Could not safely remove rejected upload %s/%s: %s", user_id, project_name, e)
         del pending_script_files[user_id][project_name]
         if not pending_script_files[user_id]: del pending_script_files[user_id]
         remove_pending_script_db(user_id, project_name)
@@ -5319,11 +5420,11 @@ def process_reject_file(call):
 
 def process_approve_zip(call):
     """Approve a pending ZIP file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "approve_zip", "zip")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     if get_user_access_status(user_id) != "approved":
         bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
         return
@@ -5353,11 +5454,11 @@ def process_approve_zip(call):
 
 def process_reject_zip(call):
     """Reject a pending ZIP file."""
-    data_parts = call.data.split('_', 3)
-    if len(data_parts) < 4:
-        bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
-    user_id = int(data_parts[2])
-    project_name = data_parts[3]
+    resolved = _resolve_pending_upload_callback(call, "reject_zip", "zip")
+    if not resolved:
+        bot.answer_callback_query(call.id, "❌ Pending action expired or entry not found.", show_alert=True)
+        return
+    user_id, project_name = resolved
     set_project_access_status(user_id, project_name, "rejected",
                               "Rejected by owner", OWNER_ID)
     running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
