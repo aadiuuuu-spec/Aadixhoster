@@ -1935,12 +1935,12 @@ def _dashboard_text(user_id):
                   if info.get("process") and info["process"].poll() is None)
     total_projects = sum(len(items) for items in user_files.values())
     role = "OWNER" if user_id == OWNER_ID else "ADMIN"
-    return ("👑 *AadiXHost Control Center*\\n"
-            f"🔐 Role: *{role}*\\n"
-            f"👥 Registered users: *{len(active_users)}*\\n"
-            f"📦 Saved projects: *{total_projects}*\\n"
-            f"🟢 Running processes: *{running}*\\n"
-            f"🧑‍💻 Admin accounts: *{len(admin_ids)}*\\n\\n"
+    return ("👑 *AadiXHost Control Center*\n"
+            f"🔐 Role: *{role}*\n"
+            f"👥 Registered users: *{len(active_users)}*\n"
+            f"📦 Saved projects: *{total_projects}*\n"
+            f"🟢 Running processes: *{running}*\n"
+            f"🧑‍💻 Admin accounts: *{len(admin_ids)}*\n\n"
             "Choose a section below to manage the hosting service.")
 
 
@@ -1982,14 +1982,14 @@ def _dashboard_user_queue(call):
     bot.answer_callback_query(call.id)
     markup = types.InlineKeyboardMarkup()
     markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
-    bot.edit_message_text("👥 *Pending User Approvals*\\nWaiting: %s\\n\\nEach approved user must still have each project approved separately." % len(rows),
+    bot.edit_message_text("👥 *Pending User Approvals*\nWaiting: %s\n\nEach approved user must still have each project approved separately." % len(rows),
                           call.message.chat.id, call.message.message_id,
                           reply_markup=markup, parse_mode="Markdown")
     for uid, created_at in rows:
         row_markup = types.InlineKeyboardMarkup()
         row_markup.row(_inline_button("✅ Approve", callback_data="ua_%s" % uid),
                        _inline_button("❌ Reject", callback_data="ur_%s" % uid))
-        bot.send_message(call.message.chat.id, "User: %s\\nSubmitted: %s\\nStatus: PENDING" %
+        bot.send_message(call.message.chat.id, "User: %s\nSubmitted: %s\nStatus: PENDING" %
                          (uid, (created_at or "")[:16]), reply_markup=row_markup)
 
 
@@ -2010,7 +2010,7 @@ def _dashboard_project_queue(call):
     bot.answer_callback_query(call.id)
     markup = types.InlineKeyboardMarkup()
     markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
-    bot.edit_message_text("📦 *Pending Project Approvals*\\nWaiting: %s\\n\\nA project can run only after its owner account and this project are approved." % len(rows),
+    bot.edit_message_text("📦 *Pending Project Approvals*\nWaiting: %s\n\nA project can run only after its owner account and this project are approved." % len(rows),
                           call.message.chat.id, call.message.message_id,
                           reply_markup=markup, parse_mode="Markdown")
     for uid, project_name, created_at in rows:
@@ -2019,7 +2019,7 @@ def _dashboard_project_queue(call):
         pending_project_callback_map[token] = (int(uid), project_name)
         row_markup.row(_inline_button("✅ Approve Project", callback_data="pa_%s" % token),
                        _inline_button("❌ Reject Project", callback_data="pr_%s" % token))
-        bot.send_message(call.message.chat.id, "User: %s\\nProject: %s\\nSubmitted: %s\\nStatus: PENDING" %
+        bot.send_message(call.message.chat.id, "User: %s\nProject: %s\nSubmitted: %s\nStatus: PENDING" %
                          (uid, project_name, (created_at or "")[:16]), reply_markup=row_markup)
 
 
@@ -2034,10 +2034,10 @@ def _show_wallet_dashboard(call):
     markup.row(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
     bot.answer_callback_query(call.id)
     bot.edit_message_text(
-        "💳 *Wallet Management*\\n\\n"
-        "Choose an action. Adjustments are recorded in the ledger and the user is notified.\\n\\n"
-        "• Credit adds funds to a user's balance.\\n"
-        "• Debit subtracts funds only when sufficient balance exists.\\n"
+        "💳 *Wallet Management*\n\n"
+        "Choose an action. Adjustments are recorded in the ledger and the user is notified.\n\n"
+        "• Credit adds funds to a user's balance.\n"
+        "• Debit subtracts funds only when sufficient balance exists.\n"
         "• History shows recent wallet transactions.",
         call.message.chat.id, call.message.message_id,
         reply_markup=markup, parse_mode="Markdown"
@@ -2052,9 +2052,9 @@ def _dashboard_wallet_adjustment_prompt(call, action):
     label = "Credit" if action == "credit" else "Debit"
     prompt = bot.send_message(
         call.message.chat.id,
-        "➕ *Credit wallet*\\nSend: USER_ID AMOUNT [reason]\\nExample: 123456789 50 Welcome bonus\\n/cancel to abort."
+        "➕ *Credit wallet*\nSend: USER_ID AMOUNT [reason]\nExample: 123456789 50 Welcome bonus\n/cancel to abort."
         if action == "credit" else
-        "➖ *Debit wallet*\\nSend: USER_ID AMOUNT [reason]\\nExample: 123456789 25 Service adjustment\\n/cancel to abort.",
+        "➖ *Debit wallet*\nSend: USER_ID AMOUNT [reason]\nExample: 123456789 25 Service adjustment\n/cancel to abort.",
         parse_mode="Markdown"
     )
     bot.register_next_step_handler(prompt, lambda message: _process_dashboard_wallet_adjustment(message, action))
@@ -2110,10 +2110,10 @@ def _process_dashboard_wallet_adjustment(message, action):
             row = db.execute("SELECT balance FROM wallets WHERE user_id=?", (target_id,)).fetchone()
             new_balance = float(row[0]) if row else 0.0
         verb = "credited" if action == "credit" else "debited"
-        bot.reply_to(message, "Wallet %s successfully.\\nUser: %s\\nAmount: %.2f\\nNew balance: %.2f\\nReason: %s" %
+        bot.reply_to(message, "Wallet %s successfully.\nUser: %s\nAmount: %.2f\nNew balance: %.2f\nReason: %s" %
                      (verb, target_id, amount, new_balance, note))
         try:
-            bot.send_message(target_id, "Your wallet was %s by %.2f.\\nNew balance: %.2f\\nReason: %s" %
+            bot.send_message(target_id, "Your wallet was %s by %.2f.\nNew balance: %.2f\nReason: %s" %
                              (verb, amount, new_balance, note))
         except Exception:
             logger.info("Wallet notification could not be delivered to user %s", target_id)
@@ -2127,7 +2127,7 @@ def _dashboard_wallet_history_prompt(call):
         bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
         return
     bot.answer_callback_query(call.id)
-    prompt = bot.send_message(call.message.chat.id, "Send the numeric Telegram USER_ID to view the latest 15 wallet transactions.\\n/cancel to abort.")
+    prompt = bot.send_message(call.message.chat.id, "Send the numeric Telegram USER_ID to view the latest 15 wallet transactions.\n/cancel to abort.")
     bot.register_next_step_handler(prompt, _process_dashboard_wallet_history)
 
 
@@ -2153,10 +2153,10 @@ def _process_dashboard_wallet_history(message):
         if not rows:
             bot.reply_to(message, "No wallet transactions found for user %s. Current balance: %.2f" % (target_id, balance))
             return
-        lines = ["Wallet History\\nUser: %s\\nCurrent balance: %.2f\\n" % (target_id, balance)]
+        lines = ["Wallet History\nUser: %s\nCurrent balance: %.2f\n" % (target_id, balance)]
         for amount, kind, note, created_at in rows:
-            lines.append("• %s · %+.2f · %s\\n  %s" % (kind, float(amount), note, created_at))
-        bot.reply_to(message, "\\n".join(lines))
+            lines.append("• %s · %+.2f · %s\n  %s" % (kind, float(amount), note, created_at))
+        bot.reply_to(message, "\n".join(lines))
     except sqlite3.Error:
         logger.exception("Dashboard wallet history failed")
         bot.reply_to(message, "Could not load wallet history because of a database error.")
@@ -2168,19 +2168,19 @@ def _show_dashboard_section(call, section):
         bot.answer_callback_query(call.id, 'Admin permissions required.', show_alert=True)
         return
     pages = {
-        "users": ("👥 *Users & Access*\\nManage users, account access and restrictions.",
+        "users": ("👥 *Users & Access*\nManage users, account access and restrictions.",
                   [("👥 User Management", "user_management"), ("🧾 Pending User Approvals", "dash_userqueue")]),
-        "projects": ("📦 *Projects & Reviews*\\nReview uploads and saved projects before execution.",
+        "projects": ("📦 *Projects & Reviews*\nReview uploads and saved projects before execution.",
                      [("📋 Pending Uploads", "pending_files"), ("📦 Saved Project Queue", "dash_projectqueue"), ("▶️ Run Approved Scripts", "run_all_scripts")]),
-        "operations": ("⚙️ *Bot Operations*\\nControl availability, announcements and force-join requirements.",
+        "operations": ("⚙️ *Bot Operations*\nControl availability, announcements and force-join requirements.",
                        [("📢 Broadcast", "broadcast"), ("🔒 Lock Bot", "lock_bot"), ("🔓 Unlock Bot", "unlock_bot"), ("📢 Add Force-Join Channel", "channel_add"), ("▶️ Run All Approved Scripts", "run_all_scripts")]),
-        "finance": ("💳 *Plans & Payments*\\nManage subscriptions, payment reviews and wallet operations.",
+        "finance": ("💳 *Plans & Payments*\nManage subscriptions, payment reviews and wallet operations.",
                     [("💳 Subscriptions", "subscription"), ("🧾 Payment Review Queue", "dash_payments"), ("💰 Wallet & Ledger", "dash_wallet"), ("💎 Plan Catalogue", "dash_plans")]),
-        "analytics": ("📊 *Analytics & Monitoring*\\nLive service health, usage, storage and revenue reports.",
+        "analytics": ("📊 *Analytics & Monitoring*\nLive service health, usage, storage and revenue reports.",
                       [("📊 Basic Statistics", "stats"), ("📈 Advanced Analytics", "dash_analyticsx"), ("🖥️ Resource Monitor", "dash_monitorx"), ("🩺 System Diagnostics", "dash_diagnostics"), ("💽 Disk Usage", "dash_disk"), ("💰 Revenue Summary", "dash_revenue")]),
-        "security": ("🛡️ *Security & Settings*\\nAudit events, feature switches and appearance.",
+        "security": ("🛡️ *Security & Settings*\nAudit events, feature switches and appearance.",
                      [("🧾 Audit Log", "dash_audit"), ("🎨 Global Theme", "dash_theme"), ("🛠️ Feature Flags", "dash_features"), ("🧹 Database Cleanup", "dash_janitor")]),
-        "advanced": ("🧩 *Features & Integrations*\\nManage integrations and hosting extensions from buttons.",
+        "advanced": ("🧩 *Features & Integrations*\nManage integrations and hosting extensions from buttons.",
                      [("🗓️ Scheduled Broadcasts", "dash_scheduler"), ("🔗 Webhooks", "dash_webhooks"), ("🐙 GitHub Backup", "dash_github"), ("💎 Plan Catalogue", "dash_plans"), ("📤 CSV Data Export", "dash_export"), ("🎟️ Coupons", "dash_coupons"), ("🎫 Support Tickets", "dash_tickets"), ("🌐 Cloudflare Tunnels", "dash_tunnels"), ("📝 Message Templates", "dash_templates")])
     }
     title, buttons = pages[section]
@@ -3112,18 +3112,18 @@ def ping(message):
 
 def _logic_help(message):
     help_msg = (
-        "📖 *AadiXHost Help*\\n"
-        "━━━━━━━━━━━━━━━━━━\\n"
-        "🤖 Host your Telegram bots 24/7. Upload a project, wait for account and project approval, then start it.\\n\\n"
-        "📤 /uploadfile — Submit a .py, .js or .zip project\\n"
-        "📂 /checkfiles — Manage your projects\\n"
-        "📦 /manualinstall — Install a package\\n"
-        "👤 /myinfo — View profile and usage\\n"
-        "🏓 /ping — Check response speed\\n"
+        "📖 *AadiXHost Help*\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🤖 Host your Telegram bots 24/7. Upload a project, wait for account and project approval, then start it.\n\n"
+        "📤 /uploadfile — Submit a .py, .js or .zip project\n"
+        "📂 /checkfiles — Manage your projects\n"
+        "📦 /manualinstall — Install a package\n"
+        "👤 /myinfo — View profile and usage\n"
+        "🏓 /ping — Check response speed\n"
         "❓ /help — Show this guide"
     )
     if message.from_user and message.from_user.id in admin_ids:
-        help_msg += "\\n\\n👑 Admin controls: open /adminpanel for the button dashboard."
+        help_msg += "\n\n👑 Admin controls: open /adminpanel for the button dashboard."
     bot.reply_to(message, help_msg, parse_mode='Markdown')
 
 def _logic_channel_add(message, override_user_id=None):
@@ -4454,7 +4454,7 @@ def broadcast_init_callback(call):
 def admin_panel_callback(call):
     bot.answer_callback_query(call.id)
     try:
-        bot.edit_message_text("👑 *Admin Accounts*\\nManage trusted admin accounts.",
+        bot.edit_message_text("👑 *Admin Accounts*\nManage trusted admin accounts.",
                               call.message.chat.id, call.message.message_id,
                               reply_markup=create_admin_panel(), parse_mode='Markdown')
     except Exception as e: logger.error(f"Error showing admin panel: {e}")
