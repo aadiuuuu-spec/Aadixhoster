@@ -209,26 +209,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                 db.rollback(); bot.reply_to(message, "Coupon usage limit reached."); return
             if db.execute("SELECT 1 FROM coupon_uses WHERE code=? AND user_id=?", (code,uid)).fetchone():
                 db.rollback(); bot.reply_to(message, "You already used this coupon."); return
-            main = sqlite3.connect(database_path, timeout=20)
-            try:
-                main.execute("CREATE TABLE IF NOT EXISTS subscriptions(user_id INTEGER PRIMARY KEY,expiry TEXT)")
-                row = main.execute("SELECT expiry FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
-                base = now()
-                if row and row[0]:
-                    try:
-                        old = datetime.fromisoformat(row[0])
-                        if old.tzinfo is None:
-                            old = old.replace(tzinfo=base.tzinfo)
-                        if old > base:
-                            base = old
-                    except Exception:
-                        pass
-                expiry = (base + timedelta(days=int(c["days"]))).isoformat()
-                main.execute("INSERT INTO subscriptions(user_id,expiry) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expiry=excluded.expiry",
-                             (uid, expiry))
-                main.commit()
-            finally:
-                main.close()
+            expiry = extend_subscription(uid, int(c["days"]))
             db.execute("INSERT INTO coupon_uses(code,user_id,used_at) VALUES(?,?,?)", (code,uid,now().isoformat()))
             db.execute("UPDATE coupons SET uses=uses+1 WHERE code=?", (code,))
             db.commit()
