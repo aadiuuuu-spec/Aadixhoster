@@ -83,6 +83,19 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
         CREATE TABLE IF NOT EXISTS audit(
           id INTEGER PRIMARY KEY AUTOINCREMENT,actor INTEGER NOT NULL,action TEXT NOT NULL,
           detail TEXT NOT NULL,created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS payment_requests(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,days INTEGER NOT NULL,
+          amount REAL NOT NULL,method TEXT NOT NULL,reference TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_at TEXT,
+          reviewed_by INTEGER,reason TEXT);
+        CREATE TABLE IF NOT EXISTS wallets(
+          user_id INTEGER PRIMARY KEY,balance REAL NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS wallet_ledger(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,actor INTEGER NOT NULL,
+          amount REAL NOT NULL,kind TEXT NOT NULL,note TEXT NOT NULL,created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS referrals(
+          referrer_id INTEGER NOT NULL,referred_id INTEGER NOT NULL UNIQUE,
+          created_at TEXT NOT NULL,PRIMARY KEY(referrer_id,referred_id));
         """)
 
     @bot.message_handler(commands=["ticket"])
@@ -328,6 +341,199 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
             try: os.remove(path)
             except OSError: pass
 
+
+    def extend_subscription(uid, days):
+        with sqlite3.connect(database_path, timeout=20) as main:
+            main.execute("CREATE TABLE IF NOT EXISTS subscriptions(user_id INTEGER PRIMARY KEY,expiry TEXT)")
+            row = main.execute("SELECT expiry FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+            base = now()
+            if row and row[0]:
+                try:
+                    old = datetime.fromisoformat(row[0])
+                    if old.tzinfo is None:
+                        old = old.replace(tzinfo=base.tzinfo)
+                    if old > base:
+                        base = old
+                except Exception:
+                    pass
+            expiry = (base + timedelta(days=days)).isoformat()
+            main.execute("INSERT INTO subscriptions(user_id,expiry) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expiry=excluded.expiry",
+                         (uid, expiry))
+            return expiry
+
+    def process_referral_start(message):
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) != 2 or not parts[1].startswith("ref_"):
+            return
+        try:
+            referrer = int(parts[1][4:])
+            referred = int(message.from_user.id)
+        except ValueError:
+            return
+        if referrer <= 0 or referrer == referred:
+            return
+        with dbopen() as db:
+            cur = db.execute("INSERT OR IGNORE INTO referrals(referrer_id,referred_id,created_at) VALUES(?,?,?)",
+                             (referrer, referred, now().isoformat()))
+        if cur.rowcount:
+            expiry = extend_subscription(referrer, 7)
+            audit(referrer, "referral_reward", "referred=%s; +7 days" % referred)
+            try:
+                bot.send_message(referrer, "🎉 A friend joined through your referral link. Your subscription was extended by 7 days.\nNew expiry: %s" % expiry[:10])
+            except Exception:
+                pass
+
+    @bot.message_handler(commands=["referral"])
+    def referral_cmd(message):
+        try:
+            username = bot.get_me().username
+            link = "https://t.me/%s?start=ref_%s" % (username, message.from_user.id)
+            with dbopen() as db:
+                count = db.execute("SELECT COUNT(*) FROM referrals WHERE referrer_id=?", (message.from_user.id,)).fetchone()[0]
+            bot.reply_to(message, "🎁 Your referral link:\n%s\n\nSuccessful referrals: %s\nReward: +7 subscription days per new user." % (link, count))
+        except Exception as exc:
+            bot.reply_to(message, "Could not create referral link: %s" % str(exc)[:180])
+
+    @bot.message_handler(commands=["wallet"])
+    def wallet_cmd(message):
+        with dbopen() as db:
+            row = db.execute("SELECT balance FROM wallets WHERE user_id=?", (message.from_user.id,)).fetchone()
+        balance = float(row[0]) if row else 0.0
+        bot.reply_to(message, "💳 Wallet balance: %.2f credits\nFor a manual top-up, contact the owner." % balance)
+
+    @bot.message_handler(commands=["payrequest"])
+    def payrequest_cmd(message):
+        parts = (message.text or "").split(maxsplit=4)
+        if len(parts) != 5 or not parts[1].isdigit():
+            bot.reply_to(message, "Use: /payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE")
+            return
+        days = int(parts[1])
+        try:
+            amount = round(float(parts[2]), 2)
+        except ValueError:
+            bot.reply_to(message, "Amount must be a number.")
+            return
+        method, reference = parts[3][:40], parts[4][:160]
+        if not 1 <= days <= 3650 or not 0.01 <= amount <= 10000000:
+            bot.reply_to(message, "Days must be 1-3650 and amount must be between 0.01 and 10000000.")
+            return
+        stamp = now().isoformat()
+        with dbopen() as db:
+            cur = db.execute("INSERT INTO payment_requests(user_id,days,amount,method,reference,created_at) VALUES(?,?,?,?,?,?)",
+                             (message.from_user.id,days,amount,method,reference,stamp))
+            request_id = cur.lastrowid
+        audit(message.from_user.id,"payment_request_created","request=%s; amount=%.2f" % (request_id,amount))
+        try:
+            bot.send_message(owner_id,"💳 Payment request #%s\nUser: %s\nDays: %s\nAmount: %.2f\nMethod: %s\nReference: %s\n\nReview with /payments then /paymentapprove %s or /paymentreject %s reason." %
+                             (request_id,message.from_user.id,days,amount,method,reference,request_id,request_id))
+        except Exception:
+            pass
+        bot.reply_to(message,"Payment request #%s submitted for manual verification. No subscription is activated until the owner approves it." % request_id)
+
+    @bot.message_handler(commands=["payments"])
+    def payments_cmd(message):
+        if not owner(message):
+            return
+        with dbopen() as db:
+            rows = db.execute("SELECT id,user_id,days,amount,method,reference,created_at FROM payment_requests WHERE status='pending' ORDER BY id DESC LIMIT 10").fetchall()
+        if not rows:
+            bot.reply_to(message,"No pending payment requests.")
+            return
+        bot.reply_to(message,"\n\n".join("#%s | user %s | %.2f | %s days\n%s: %s\n%s" %
+            (r["id"],r["user_id"],r["amount"],r["days"],r["method"],r["reference"],r["created_at"][:16]) for r in rows))
+
+    @bot.message_handler(commands=["paymentapprove"])
+    def paymentapprove_cmd(message):
+        if not owner(message):
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts)!=2 or not parts[1].isdigit():
+            bot.reply_to(message,"Use: /paymentapprove REQUEST_ID"); return
+        request_id=int(parts[1])
+        with dbopen() as db:
+            row=db.execute("SELECT * FROM payment_requests WHERE id=?",(request_id,)).fetchone()
+            if not row or row["status"]!="pending":
+                bot.reply_to(message,"Pending request not found."); return
+            expiry=extend_subscription(int(row["user_id"]),int(row["days"]))
+            cur=db.execute("UPDATE payment_requests SET status='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND status='pending'",
+                           (now().isoformat(),owner_id,request_id))
+            if cur.rowcount != 1:
+                bot.reply_to(message,"Request changed during review; check /payments again."); return
+        audit(owner_id,"payment_approved","request=%s; user=%s; %.2f" % (request_id,row["user_id"],row["amount"]))
+        try:
+            bot.send_message(row["user_id"],"✅ Payment approved. Subscription extended by %s days.\nExpiry: %s" % (row["days"],expiry[:10]))
+        except Exception:
+            pass
+        bot.reply_to(message,"Payment request #%s approved." % request_id)
+
+    @bot.message_handler(commands=["paymentreject"])
+    def paymentreject_cmd(message):
+        if not owner(message):
+            return
+        parts=(message.text or "").split(maxsplit=2)
+        if len(parts)<2 or not parts[1].isdigit():
+            bot.reply_to(message,"Use: /paymentreject REQUEST_ID [reason]"); return
+        reason=parts[2][:300] if len(parts)==3 else "Not verified"
+        with dbopen() as db:
+            row=db.execute("SELECT user_id,status FROM payment_requests WHERE id=?",(int(parts[1]),)).fetchone()
+            if not row or row["status"]!="pending":
+                bot.reply_to(message,"Pending request not found."); return
+            db.execute("UPDATE payment_requests SET status='rejected',reviewed_at=?,reviewed_by=?,reason=? WHERE id=? AND status='pending'",
+                       (now().isoformat(),owner_id,reason,int(parts[1])))
+        audit(owner_id,"payment_rejected","request=%s; %s"%(parts[1],reason))
+        try: bot.send_message(row["user_id"],"❌ Payment request #%s was rejected: %s"%(parts[1],reason))
+        except Exception: pass
+        bot.reply_to(message,"Payment request rejected.")
+
+    @bot.message_handler(commands=["walletcredit"])
+    def walletcredit_cmd(message):
+        if not owner(message):
+            return
+        p=(message.text or "").split(maxsplit=3)
+        if len(p)<3 or not p[1].isdigit():
+            bot.reply_to(message,"Use: /walletcredit USER_ID AMOUNT [reason]"); return
+        try: amount=round(float(p[2]),2)
+        except ValueError:
+            bot.reply_to(message,"Amount must be numeric."); return
+        if not 0 < amount <= 10000000:
+            bot.reply_to(message,"Amount must be greater than 0 and at most 10000000."); return
+        uid=int(p[1]); note=p[3][:250] if len(p)==4 else "Owner credit"
+        with dbopen() as db:
+            db.execute("INSERT INTO wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=balance+excluded.balance,updated_at=excluded.updated_at",
+                       (uid,amount,now().isoformat()))
+            db.execute("INSERT INTO wallet_ledger(user_id,actor,amount,kind,note,created_at) VALUES(?,?,?,?,?,?)",
+                       (uid,owner_id,amount,"credit",note,now().isoformat()))
+        audit(owner_id,"wallet_credit","user=%s; amount=%.2f"%(uid,amount))
+        bot.reply_to(message,"Wallet credited: user %s +%.2f"%(uid,amount))
+        try: bot.send_message(uid,"💳 Your wallet was credited by %.2f. Reason: %s"%(amount,note))
+        except Exception: pass
+
+    @bot.message_handler(commands=["walletdebit"])
+    def walletdebit_cmd(message):
+        if not owner(message):
+            return
+        p=(message.text or "").split(maxsplit=3)
+        if len(p)<3 or not p[1].isdigit():
+            bot.reply_to(message,"Use: /walletdebit USER_ID AMOUNT [reason]"); return
+        try: amount=round(float(p[2]),2)
+        except ValueError:
+            bot.reply_to(message,"Amount must be numeric."); return
+        if not 0 < amount <= 10000000:
+            bot.reply_to(message,"Amount must be greater than 0 and at most 10000000."); return
+        uid=int(p[1]); note=p[3][:250] if len(p)==4 else "Owner debit"
+        with dbopen() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cur=db.execute("UPDATE wallets SET balance=balance-?,updated_at=? WHERE user_id=? AND balance>=?",
+                           (amount,now().isoformat(),uid,amount))
+            if cur.rowcount != 1:
+                db.rollback(); bot.reply_to(message,"Wallet not found or insufficient balance."); return
+            db.execute("INSERT INTO wallet_ledger(user_id,actor,amount,kind,note,created_at) VALUES(?,?,?,?,?,?)",
+                       (uid,owner_id,-amount,"debit",note,now().isoformat()))
+        audit(owner_id,"wallet_debit","user=%s; amount=%.2f"%(uid,amount))
+        bot.reply_to(message,"Wallet debited: user %s -%.2f"%(uid,amount))
+        try: bot.send_message(uid,"💳 %.2f was debited from your wallet. Reason: %s"%(amount,note))
+        except Exception: pass
+
     def scheduler_loop():
         while True:
             try:
@@ -360,4 +566,5 @@ def register_addons(bot, owner_id, database_path, data_dir, logger):
                 time.sleep(15)
 
     threading.Thread(target=scheduler_loop,name="aadixhost-addon-scheduler",daemon=True).start()
-    logger.info("AadiXHost add-ons registered: tickets, coupons, scheduler, webhooks, audit, stats, backup")
+    logger.info("AadiXHost add-ons registered: tickets, coupons, payments, wallet, referrals, scheduler, webhooks, audit, stats, backup")
+    return {"process_referral_start": process_referral_start}
