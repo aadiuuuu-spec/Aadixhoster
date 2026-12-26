@@ -41,6 +41,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         "manual_payments": 1,
         "support_tickets": 1,
         "referrals": 1,
+        "coupons": 1,
         "maintenance_mode": 0,
     }
     THEMES = {
@@ -151,6 +152,17 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         except Exception:
             return "free"
         return plan if plan in PLAN_CATALOG else "free"
+
+    def render_template(key, **values):
+        with db_lock, connect() as db:
+            row = db.execute("SELECT body FROM host_templates WHERE key=?", (key,)).fetchone()
+        body = row[0] if row else TEMPLATE_DEFAULTS.get(key, "")
+        safe_values = {k: str(v) for k, v in values.items()}
+        try:
+            return body.format_map({k: safe_values.get(k, "") for k in
+                                    ("name", "plan", "expiry", "project", "reason", "amount")})
+        except Exception:
+            return body
 
     def theme_for(user_id):
         with db_lock, connect() as db:
@@ -406,7 +418,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
                 subscription_cache[uid] = {"expiry": datetime.max if expiry is None else expiry}
         audit(owner_id, "plan_assigned", "%s:%s:%s" % (uid, plan, expiry_text))
         try:
-            bot.send_message(uid, "Your AadiXHost plan is now %s. Expiry: %s." % (plan.title(), expiry_text))
+            bot.send_message(uid, render_template("plan_active", plan=plan.title(), expiry=expiry_text, name=str(uid)))
         except Exception:
             pass
         bot.reply_to(message, "Plan %s assigned to %s. Expiry: %s. Existing 5-project cap remains unchanged." %
