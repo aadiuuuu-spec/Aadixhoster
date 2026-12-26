@@ -63,7 +63,7 @@ The optional command tools are registered at startup without replacing the exist
 
 - `/ticket your issue` — create a support ticket.
 - `/tickets`, `/ticketreply ID message`, `/ticketclose ID` — owner ticket queue and replies.
-- `/coupon_create CODE DAYS [MAX_USES]` and `/redeem CODE` — create and redeem subscription-extension coupons.
+- `/coupon_create CODE DAYS [MAX_USES] [YYYY-MM-DD]`, `/coupons`, `/coupon_delete CODE` and `/redeem CODE` — create, list, expire, delete and redeem subscription-extension coupons.
 - `/schedule YYYY-MM-DD HH:MM | message` and `/schedule_list` — schedule a broadcast to registered active users (server local time).
 - `/webhook_add https://public-host/path` and `/webhook_test` — register and test HTTPS webhook endpoints. Private/local destinations are rejected.
 - `/auditx` — review add-on audit events.
