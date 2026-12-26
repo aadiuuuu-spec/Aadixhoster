@@ -73,11 +73,12 @@ The optional command tools are registered at startup without replacing the exist
 - `/backupx` — send an SQLite backup of the main bot database to the owner.
 - `/githubstatus`, `/githubbackup` — check the configured private GitHub repository and upload a timestamped SQLite backup.
 - `/githubfiles [path]`, `/githubdownload path/to/file` — browse and download files from the configured private repository.
+- `/scanproject PROJECT_NAME` — run a read-only static scan on your own approved project; owner can use `/scanproject USER_ID PROJECT_NAME`.
 - `/webhooks`, `/webhook_delete ID` — list and remove webhook endpoints.
 - `/schedule_cancel ID` — cancel a pending scheduled broadcast.
 - `/referral` — create a referral link; a new referred user rewards the referrer with 7 subscription days.
 - `/wallet`, `/wallethistory` — view wallet balance and transactions; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
 - `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` and `/paymentstatus` — submit a manual payment reference and check its status. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
 
-GitHub backup requires a private repository and environment-only token; tokens are never entered in Telegram chat or saved in the bot database. The referral reward is granted only when a genuinely new account starts with a referral link.\n\nAdd-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
+GitHub backup requires a private repository and environment-only token; tokens are never entered in Telegram chat or saved in the bot database. The referral reward is granted only when a genuinely new account starts with a referral link. The project scanner reads Python/JavaScript source only, skips symlinks and dependency folders, never executes project code, and is a best-effort static check—not a sandbox or guarantee of safety.\n\nAdd-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
 
