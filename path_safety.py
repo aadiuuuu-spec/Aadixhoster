@@ -34,3 +34,35 @@ def safe_project_directory(base_dir, user_id, project_name=None):
     except ValueError as exc:
         raise ValueError("Project directory escapes the user's upload directory.") from exc
     return project_dir
+
+
+def safe_relative_file(base_dir, file_name, allow_nested=False):
+    """Resolve a user-supplied relative file path without allowing directory escape."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    root = os.path.realpath(base_dir)
+    raw = str(file_name or "").strip()
+    windows = PureWindowsPath(raw)
+    posix = PurePosixPath(raw)
+    if (not raw or "\\x00" in raw or "\\\\" in raw
+            or posix.is_absolute() or windows.is_absolute() or windows.drive):
+        raise ValueError("Invalid file name.")
+    parts = posix.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Invalid file path.")
+    if not allow_nested and len(parts) != 1:
+        raise ValueError("Nested file paths are not allowed here.")
+
+    target = os.path.realpath(os.path.join(root, *parts))
+    try:
+        if os.path.commonpath((root, target)) != root:
+            raise ValueError("File path escapes the project directory.")
+    except ValueError as exc:
+        raise ValueError("File path escapes the project directory.") from exc
+    return target
+
+
+def safe_project_file(base_dir, user_id, project_name, file_name, allow_nested=False):
+    """Return a file path contained within the user's validated project directory."""
+    project_dir = safe_project_directory(base_dir, user_id, project_name)
+    return safe_relative_file(project_dir, file_name, allow_nested=allow_nested)
