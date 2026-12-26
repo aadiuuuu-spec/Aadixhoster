@@ -22,6 +22,7 @@ Set the following environment variables on your hosting provider:
 - `GITHUB_TOKEN` — optional fine-grained GitHub token with Contents read/write access to the private backup repository.
 - `GITHUB_REPOSITORY` — optional private repository in `owner/repo` format for backup and file browsing.
 - `ADMIN_TOTP_SECRET` — optional Base32 secret for TOTP protection of owner-only add-on commands. If unset, those commands retain owner-ID authorization only.
+- `CLOUDFLARED_BIN` — optional path to an installed `cloudflared` executable. If omitted, the bot looks for `cloudflared` on `PATH`; the bot does not download or execute an unverified binary.
 
 ## Deploy
 - Use Python **3.12** (recommended) or another Python version supported by all listed packages.
@@ -76,11 +77,17 @@ The optional command tools are registered at startup without replacing the exist
 - `/githubfiles [path]`, `/githubdownload path/to/file` — browse and download files from the configured private repository.
 - `/scanproject PROJECT_NAME` — run a read-only static scan on your own approved project; owner can use `/scanproject USER_ID PROJECT_NAME`.
 - `/admin2fa CODE`, `/admin2fa_status`, `/admin2fa_logout` — optionally unlock/lock owner-only add-on commands with a six-digit authenticator code; sessions expire after 10 minutes.
+- `/tunnel_start PROJECT_NAME PORT`, `/tunnel_stop PROJECT_NAME`, `/tunnels` — start/stop/view a Cloudflare Quick Tunnel for a running project. The requested port must be listening in that project process tree; the owner can stop a user tunnel with `/tunnel_stop USER_ID PROJECT_NAME`.
+- `/plansx`, `/plan_set USER_ID PLAN [DAYS]`, `/plan_extend USER_ID DAYS`, `/plan_clear USER_ID`, `/plan_status [USER_ID]` — manage Free, Starter, Basic, Pro, Enterprise and Lifetime entitlements. The existing five-project cap for non-owners is deliberately unchanged.
+- `/analyticsx [DAYS]`, `/monitorx`, `/exportx users|projects|payments|audit` — admin analytics, host resource monitoring and CSV exports.
+- `/featuresx`, `/feature_set KEY on|off` — manage feature flags, including tunnels, scanner, GitHub backup, scheduled broadcasts, webhooks, payments, tickets, referrals and coupons.
+- `/theme`, `/theme_set NAME` — choose a personal or global add-on panel theme (`midnight`, `ocean`, `forest`, `rose`, `mono`). This styles add-on responses; it does not replace the existing AadiXHost UI.
+- `/template_list`, `/template_set KEY TEXT` — edit supported notification templates; `/janitorx` previews cleanup and `/janitorx run` removes only old audit rows, expired coupons and old closed tickets.
 - `/webhooks`, `/webhook_delete ID` — list and remove webhook endpoints.
 - `/schedule_cancel ID` — cancel a pending scheduled broadcast.
 - `/referral` — create a referral link; a new referred user rewards the referrer with 7 subscription days.
 - `/wallet`, `/wallethistory` — view wallet balance and transactions; owner can use `/walletcredit USER_ID AMOUNT [reason]` and `/walletdebit USER_ID AMOUNT [reason]`.
 - `/payrequest DAYS AMOUNT METHOD TRANSACTION_REFERENCE` and `/paymentstatus` — submit a manual payment reference and check its status. Owner reviews with `/payments`, `/paymentapprove ID`, or `/paymentreject ID [reason]`.
 
-GitHub backup requires a private repository and environment-only token; tokens are never entered in Telegram chat or saved in the bot database. The referral reward is granted only when a genuinely new account starts with a referral link. The project scanner reads Python/JavaScript source only, skips symlinks and dependency folders, never executes project code, and is a best-effort static check—not a sandbox or guarantee of safety.\n\nAdd-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
+GitHub backup requires a private repository and environment-only token; tokens are never entered in Telegram chat or saved in the bot database. The referral reward is granted only when a genuinely new account starts with a referral link. The project scanner reads Python/JavaScript source only, skips symlinks and dependency folders, never executes project code, and is a best-effort static check—not a sandbox or guarantee of safety.\n\nThe advanced module uses the existing SQLite database and existing project process registry. Cloudflare Quick Tunnels are ephemeral and require `cloudflared` installed on the host; they do not create named, persistent Cloudflare account tunnels. Tunnels are stopped when the bot process exits. The tunnel port must be owned by the project process tree.\n\nAdd-on tables are created in the existing SQLite database (without replacing existing tables), so the normal database backup includes tickets, coupons, payment requests, wallet ledger, referrals, schedules, webhooks and audit records. These commands are additive and do not change the current menu layout.
 
