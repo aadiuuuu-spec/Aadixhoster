@@ -205,14 +205,15 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
 
     def project_listener_pids(proc, port):
         root = psutil.Process(proc.pid)
-        children = root.children(recursive=True)
-        allowed = {root.pid}
-        allowed.update(p.pid for p in children)
+        processes = [root] + root.children(recursive=True)
         found = set()
-        for conn in psutil.net_connections(kind="inet"):
-            if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port == int(port):
-                if conn.pid in allowed:
-                    found.add(conn.pid)
+        for process in processes:
+            try:
+                for conn in process.net_connections(kind="inet"):
+                    if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port == int(port):
+                        found.add(process.pid)
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
+                continue
         return found
 
     def stop_tunnel_record(key):
@@ -682,5 +683,17 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
                 logger.exception("Tunnel shutdown cleanup failed")
 
     atexit.register(stop_all_tunnels)
+    try:
+        previous_term = signal.getsignal(signal.SIGTERM)
+        def _shutdown_tunnels_on_term(signum, frame):
+            stop_all_tunnels()
+            if callable(previous_term):
+                previous_term(signum, frame)
+            else:
+                raise SystemExit(128 + signum)
+        signal.signal(signal.SIGTERM, _shutdown_tunnels_on_term)
+    except (ValueError, OSError):
+        # Signal handlers can only be installed from the main thread.
+        pass
     logger.info("AadiXHost advanced tools registered: Cloudflare tunnels, plans, analytics, feature flags, themes, templates, monitor, exports, janitor")
     return {"active_plan": active_plan, "feature_enabled": flag_enabled, "stop_all_tunnels": stop_all_tunnels}
