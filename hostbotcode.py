@@ -1948,6 +1948,17 @@ def _show_dashboard_section(call, section):
                      [("🗓️ Scheduler", "dash_scheduler"), ("🔗 Webhooks", "dash_webhooks"), ("🐙 GitHub Backup", "dash_github"), ("💎 Plans", "dash_plans"), ("📤 Data Export", "dash_export")])
     }
     title, buttons = pages[section]
+    owner_only = {"dash_userqueue", "dash_projectqueue", "dash_payments",
+                  "dash_wallet", "dash_analyticsx", "dash_monitorx",
+                  "dash_diagnostics", "dash_audit", "dash_theme",
+                  "dash_features", "dash_scheduler", "dash_webhooks",
+                  "dash_github", "dash_plans", "dash_export"}
+    if user_id != OWNER_ID:
+        buttons = [(label, callback) for label, callback in buttons
+                   if callback not in owner_only]
+        if section == "advanced":
+            bot.answer_callback_query(call.id, "Owner access required.", show_alert=True)
+            return
     markup = types.InlineKeyboardMarkup(row_width=2)
     for label, callback in buttons:
         markup.add(_inline_button(label, callback_data=callback))
