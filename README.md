@@ -45,14 +45,22 @@ Set the following environment variables on your hosting provider:
 - `DATA_DIR` makes persistent storage configurable across hosting providers.
 - Bot token and owner ID no longer have hardcoded fallback credentials.
 
+## Two-stage owner approval workflow
+- New and existing user accounts are stored in `user_access_approvals` with `pending`, `approved` or `rejected` status. Existing accounts are seeded as pending on first migration, so the owner must explicitly review them.
+- New and existing projects are stored separately in `project_access_approvals`. Existing projects are seeded as pending on migration; each project must be approved independently.
+- Users can submit projects before account approval (upload-first). Uploading never grants execution permission.
+- Owner-only `/userqueue`, `/userapprove USER_ID`, `/userreject USER_ID [reason]` and `/useraccess USER_ID` manage account access. The owner also receives a user notification on first registration.
+- Existing `/pending_files` reviews new `.py`, `.js` and `.zip` submissions. The owner must approve the user first, then approve each uploaded project. If the user is pending/rejected, project approval is refused and the pending upload is retained.
+- Owner-only `/projectqueue` reviews saved projects, including projects migrated from older versions. Project approval is available only after that project's user is approved.
+- Both `start` and `restart` callbacks and the Python/Node process launch functions independently check both approval records. Unknown or missing approval rows fail closed (pending). Rejecting a user stops their tracked projects; rejecting a saved project blocks future starts/restarts and stops its tracked process.
+- Approval state is stored in the same persistent SQLite database and survives restarts. The owner account itself is trusted and bypasses the two checks.
+
 ## Important remaining limitations — do not treat as production-secure multi-tenant hosting
-- This version does **not yet implement the complete independent two-stage approval workflow** (separate user-access approval and per-project approval). Current project approval handlers can install/start a project after project approval.
-- Uploaded Python/JavaScript code is launched as a child process in the same service environment. It is not sandboxed. Public arbitrary code execution can expose service credentials, files, network access and resources. Use separate isolated containers/VMs and a worker control plane before opening execution to the public.
+- Uploaded Python/JavaScript code is launched as a child process in the same service environment. It is not sandboxed. Public arbitrary code execution can expose service credentials, files, network access and resources. Use isolated containers/VMs and a worker control plane with resource/network restrictions before opening public hosting.
 - Membership is checked at upload/start/restart time; already-running projects are not automatically stopped if a user later leaves the support group.
-- The user list shows registered users and project counts; a separate pending/approved/rejected user-access queue is not yet implemented.
+- The approval workflow is a control-plane gate, not a code sandbox or a malware guarantee. Static scans can miss malicious behavior.
 
-Do not deploy as an unrestricted public execution service until the remaining isolation and approval work is completed.
-
+Do not deploy as an unrestricted public execution service until execution isolation is implemented.
 
 ## Uploaded project dependency troubleshooting
 - Uploaded projects install their own `requirements.txt` inside a persistent project-local `.venv`; this is separate from this host bot's `requirements.txt` and global Python packages.
