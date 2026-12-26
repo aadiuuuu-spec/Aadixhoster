@@ -383,6 +383,14 @@ def get_user_folder(user_id, project_name=None):
     os.makedirs(user_folder, exist_ok=True)
     return user_folder
 
+
+def get_user_file_path(user_id, project_name, file_name, allow_nested=False):
+    from path_safety import safe_project_file
+    return safe_project_file(
+        UPLOAD_BOTS_DIR, user_id, project_name, file_name,
+        allow_nested=allow_nested,
+    )
+
 def get_user_file_limit(user_id):
     if user_id == OWNER_ID:
         return OWNER_LIMIT
@@ -2504,7 +2512,16 @@ def process_zip_file(file_content, file_name_zip, user_id, user_folder, message,
             shutil.move(src, dst)
 
         save_user_file(user_id, project_name, main_script_name, file_type)
-        main_script_path = os.path.join(project_folder, main_script_name)
+        from path_safety import safe_relative_file
+        try:
+            safe_relative_file(temp_dir, main_script_name, allow_nested=True)
+        except ValueError:
+            bot.send_message(user_id, "❌ Invalid main file path in ZIP archive.")
+            return
+        main_script_path = get_user_file_path(user_id, project_name, main_script_name, allow_nested=True)
+        if not os.path.isfile(main_script_path):
+            bot.send_message(user_id, "❌ Selected main file was not found inside the extracted project.")
+            return
         bot.send_message(user_id, f"✅ Project `{project_name}` extracted. Starting `{main_script_name}`...", parse_mode='Markdown')
         if file_type == 'py':
             threading.Thread(target=run_script, args=(main_script_path, user_id, project_folder, project_name, message)).start()
@@ -2912,8 +2929,13 @@ def _logic_run_all_scripts(message_or_call):
         for project_name, main_file, file_type in files_for_user:
             if not is_bot_running(target_user_id, project_name):
                 user_folder = get_user_folder(target_user_id, project_name)
-                file_path = os.path.join(user_folder, main_file)
-                if os.path.exists(file_path):
+                try:
+                    file_path = get_user_file_path(target_user_id, project_name, main_file, allow_nested=True)
+                except ValueError:
+                    skipped_files += 1
+                    logger.warning("Skipping unsafe stored main-file path for %s/%s", target_user_id, project_name)
+                    continue
+                if os.path.isfile(file_path):
                     try:
                         threading.Thread(
                             target=_start_one,
@@ -3489,6 +3511,13 @@ def process_upload_main_file(message):
         bot.reply_to(message, "⏭️ Skipped — main file will be auto-detected from the archive.")
     else:
         main_file = text
+        try:
+            get_user_file_path(user_id, pending_file_uploads[user_id]['project_name'],
+                               main_file, allow_nested=True)
+        except ValueError:
+            msg = bot.reply_to(message, "⚠️ Main file must be a safe relative path inside the project. Try again, /skip, or /cancel.")
+            bot.register_next_step_handler(msg, process_upload_main_file)
+            return
         if not (main_file.endswith('.py') or main_file.endswith('.js')):
             msg = bot.reply_to(message, "⚠️ Main file must end in `.py` or `.js`.\nTry again, /skip to auto-detect, or /cancel.", parse_mode='Markdown')
             bot.register_next_step_handler(msg, process_upload_main_file)
@@ -3523,7 +3552,11 @@ def _finalize_upload(message, user_id):
         ).start()
     else:
         # Single script file
-        file_path = os.path.join(project_folder, file_name)
+        try:
+            file_path = get_user_file_path(user_id, project_name, file_name, allow_nested=False)
+        except ValueError:
+            bot.send_message(chat_id, "❌ Unsafe file name. Upload a simple .py or .js filename without folders.")
+            return
         with open(file_path, 'wb') as f: f.write(file_content)
         is_safe, security_msg = check_code_security(file_path, file_ext.lstrip('.'))
 
@@ -3573,9 +3606,15 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
     temp_dir = None
     try:
         temp_dir = tempfile.mkdtemp(prefix=f"user_{user_id}_zip_")
-        zip_path = os.path.join(temp_dir, file_name_zip)
+        # Telegram document filenames are untrusted display data, never filesystem paths.
+        zip_path = os.path.join(temp_dir, "upload.zip")
         with open(zip_path, 'wb') as f: f.write(file_content)
 
+        # Validate every archive entry and cap expanded sizes before any content scan.
+        from archive_safety import safe_extract_zip
+        scan_dir = os.path.join(temp_dir, "scan")
+        with zipfile.ZipFile(zip_path, 'r') as _archive:
+            safe_extract_zip(_archive, scan_dir)
         is_safe, security_msg = scan_zip_security(zip_path)
 
         all_found = []
@@ -3802,8 +3841,13 @@ def process_change_main_file(message, script_owner_id, project_name, original_ms
         bot.register_next_step_handler(msg, process_change_main_file, script_owner_id, project_name, original_msg)
         return
     project_folder = get_user_folder(script_owner_id, project_name)
-    new_file_path = os.path.join(project_folder, new_main_file)
-    if not os.path.exists(new_file_path):
+    try:
+        new_file_path = get_user_file_path(script_owner_id, project_name, new_main_file, allow_nested=True)
+    except ValueError:
+        msg = bot.reply_to(message, "⚠️ Main file must be a safe relative path inside the project. Try again or /cancel.")
+        bot.register_next_step_handler(msg, process_change_main_file, script_owner_id, project_name, original_msg)
+        return
+    if not os.path.isfile(new_file_path):
         msg = bot.reply_to(message,
             f"⚠️ `{new_main_file}` not found inside project `{project_name}`.\n"
             f"Make sure the file was uploaded as part of the project. Try again or /cancel.",
@@ -3963,8 +4007,12 @@ def start_bot_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Project not found.", show_alert=True); check_files_callback(call); return
         _, main_file, file_type = file_info
         user_folder = get_user_folder(script_owner_id, project_name)
-        file_path = os.path.join(user_folder, main_file)
-        if not os.path.exists(file_path):
+        try:
+            file_path = get_user_file_path(script_owner_id, project_name, main_file, allow_nested=True)
+        except ValueError:
+            bot.answer_callback_query(call.id, "⚠️ Unsafe main-file path; re-upload the project.", show_alert=True)
+            return
+        if not os.path.isfile(file_path):
             bot.answer_callback_query(call.id, f"⚠️ Main file `{main_file}` missing! Re-upload.", show_alert=True)
             remove_user_file_db(script_owner_id, project_name); check_files_callback(call); return
         if is_bot_running(script_owner_id, project_name):
@@ -4072,7 +4120,11 @@ def restart_bot_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Project not found.", show_alert=True); check_files_callback(call); return
         _, main_file, file_type = file_info
         user_folder = get_user_folder(script_owner_id, project_name)
-        file_path = os.path.join(user_folder, main_file)
+        try:
+            file_path = get_user_file_path(script_owner_id, project_name, main_file, allow_nested=True)
+        except ValueError:
+            bot.answer_callback_query(call.id, "⚠️ Unsafe main-file path; re-upload the project.", show_alert=True)
+            return
         script_key = f"{script_owner_id}_{project_name}"
         if not os.path.exists(file_path):
             bot.answer_callback_query(call.id, f"⚠️ Main file `{main_file}` missing! Re-upload.", show_alert=True)
