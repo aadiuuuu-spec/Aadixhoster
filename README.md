@@ -21,6 +21,7 @@ Set the following environment variables on your hosting provider:
 - `PORT` — supplied automatically by many PaaS providers.
 - `GITHUB_TOKEN` — optional fine-grained GitHub token with Contents read/write access to the private backup repository.
 - `GITHUB_REPOSITORY` — optional private repository in `owner/repo` format for backup and file browsing.
+- `ADMIN_TOTP_SECRET` — optional Base32 secret for TOTP protection of owner-only add-on commands. If unset, those commands retain owner-ID authorization only.
 
 ## Deploy
 - Use Python **3.12** (recommended) or another Python version supported by all listed packages.
@@ -74,6 +75,7 @@ The optional command tools are registered at startup without replacing the exist
 - `/githubstatus`, `/githubbackup` — check the configured private GitHub repository and upload a timestamped SQLite backup.
 - `/githubfiles [path]`, `/githubdownload path/to/file` — browse and download files from the configured private repository.
 - `/scanproject PROJECT_NAME` — run a read-only static scan on your own approved project; owner can use `/scanproject USER_ID PROJECT_NAME`.
+- `/admin2fa CODE`, `/admin2fa_status`, `/admin2fa_logout` — optionally unlock/lock owner-only add-on commands with a six-digit authenticator code; sessions expire after 10 minutes.
 - `/webhooks`, `/webhook_delete ID` — list and remove webhook endpoints.
 - `/schedule_cancel ID` — cancel a pending scheduled broadcast.
 - `/referral` — create a referral link; a new referred user rewards the referrer with 7 subscription days.
