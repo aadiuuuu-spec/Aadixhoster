@@ -4,7 +4,6 @@ This validates archive metadata before writing and enforces limits while streami
 files to disk. It is defense-in-depth; it does not sandbox the code being hosted.
 """
 import os
-import shutil
 import stat
 import zipfile
 from pathlib import PurePosixPath, PureWindowsPath
@@ -112,3 +111,23 @@ def safe_extract_zip(archive, destination):
             raise
 
     return [entry for entry in os.listdir(root)]
+
+
+def flatten_single_root_directory(destination, excluded=("upload.zip",)):
+    """Unwrap the common ZIP layout where every project file sits in one folder."""
+    root = os.path.realpath(destination)
+    entries = [name for name in os.listdir(root) if name not in set(excluded)]
+    if len(entries) != 1:
+        return False
+    wrapper = os.path.join(root, entries[0])
+    if not os.path.isdir(wrapper) or os.path.islink(wrapper):
+        return False
+    children = os.listdir(wrapper)
+    for name in children:
+        source = os.path.join(wrapper, name)
+        target = os.path.join(root, name)
+        if os.path.lexists(target):
+            raise zipfile.BadZipFile("Archive root folder contains conflicting paths.")
+        os.replace(source, target)
+    os.rmdir(wrapper)
+    return True
