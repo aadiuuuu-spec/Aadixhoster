@@ -69,3 +69,39 @@ def test_menu_scopes_stay_within_telegram_limit_and_have_no_duplicates():
         assert len(commands) <= 100, f"{scope} command menu exceeds Telegram's 100-command limit"
         assert len(commands) == len(set(commands)), f"{scope} command menu contains duplicates"
 
+
+
+def test_start_welcome_uses_current_repo_banner_and_text_fallback():
+    assert "raw.githubusercontent.com/aadiuuuu-spec/Aadixhoster/main/" in MAIN
+    assert "bot.send_photo(chat_id, photo_file_id" in MAIN
+    assert "bot.send_message(chat_id, welcome_msg" in MAIN
+    assert "Pending owner review" in MAIN
+
+
+def test_start_referral_payload_is_processed_once():
+    tree = ast.parse(MAIN)
+    start = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "command_send_welcome")
+    welcome = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_logic_send_welcome")
+    assert "process_referral_start" not in ast.get_source_segment(MAIN, start)
+    assert "process_referral_start" in ast.get_source_segment(MAIN, welcome)
+
+
+def test_reply_keyboard_labels_have_registered_actions():
+    tree = ast.parse(MAIN)
+    layouts = {}
+    mapping = set()
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in {
+                "COMMAND_BUTTONS_LAYOUT_USER_SPEC", "ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC"
+            }:
+                layouts[target.id] = {
+                    item.value for row in node.value.elts for item in row.elts
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                }
+            elif isinstance(target, ast.Name) and target.id == "BUTTON_TEXT_TO_LOGIC":
+                mapping = {key.value for key in node.value.keys if isinstance(key, ast.Constant)}
+    labels = set().union(*layouts.values())
+    assert labels <= mapping, f"Reply buttons without handlers: {sorted(labels - mapping)}"
