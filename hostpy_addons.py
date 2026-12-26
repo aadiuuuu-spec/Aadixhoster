@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Additive AadiXHost utilities; existing hosting handlers and UI remain unchanged."""
-import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, base64, posixpath, hashlib, hmac, struct
+import os, re, sqlite3, tempfile, threading, time, ipaddress, socket, io, csv, base64, posixpath, hashlib, hmac, struct
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
