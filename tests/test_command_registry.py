@@ -1,0 +1,62 @@
+"""Static checks for Telegram slash-command registration and discoverability."""
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = ("hostbotcode.py", "hostpy_addons.py", "hostpy_advanced.py")
+
+
+def _command_handlers():
+    found = set()
+    for filename in SOURCES:
+        tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for decorator in node.decorator_list:
+                if not (isinstance(decorator, ast.Call)
+                        and isinstance(decorator.func, ast.Attribute)
+                        and decorator.func.attr == "message_handler"):
+                    continue
+                for kw in decorator.keywords:
+                    if kw.arg == "commands" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                        found.update(x.value for x in kw.value.elts
+                                     if isinstance(x, ast.Constant) and isinstance(x.value, str))
+    return found
+
+
+def _menu_commands():
+    tree = ast.parse((ROOT / "hostbotcode.py").read_text(encoding="utf-8"))
+    setup = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "setup_command_menu")
+    menus = {}
+    for node in setup.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in {
+                    "user_commands", "admin_extra_commands", "owner_extra_commands"
+                }:
+                    menus[target.id] = [
+                        item.args[0].value for item in node.value.elts
+                        if isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+                        and item.func.attr == "BotCommand" and item.args
+                        and isinstance(item.args[0], ast.Constant)
+                    ]
+    return menus
+
+
+def test_every_registered_slash_command_is_discoverable():
+    handlers = _command_handlers()
+    menus = _menu_commands()
+    exposed = set(menus.get("user_commands", [])) | set(menus.get("admin_extra_commands", [])) | set(menus.get("owner_extra_commands", []))
+    assert handlers <= exposed, f"Commands missing from Telegram menu: {sorted(handlers - exposed)}"
+
+
+def test_menu_scopes_stay_within_telegram_limit_and_have_no_duplicates():
+    menus = _menu_commands()
+    user = menus.get("user_commands", [])
+    admin = user + menus.get("admin_extra_commands", [])
+    owner = admin + menus.get("owner_extra_commands", [])
+    for scope, commands in (("user", user), ("admin", admin), ("owner", owner)):
+        assert len(commands) <= 100, f"{scope} command menu exceeds Telegram's 100-command limit"
+        assert len(commands) == len(set(commands)), f"{scope} command menu contains duplicates"
+

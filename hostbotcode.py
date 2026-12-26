@@ -3218,6 +3218,7 @@ def setup_command_menu():
     user_commands = [
         types.BotCommand('start',          '🏠 Start / show main menu'),
         types.BotCommand('help',           '❓ Show help & main menu'),
+        types.BotCommand('status',         '📊 View hosting status'),
         types.BotCommand('uploadfile',     '📤 Upload a .py / .js / .zip file'),
         types.BotCommand('checkfiles',     '📂 List & manage your files'),
         types.BotCommand('statistics',     '📊 View bot statistics'),
