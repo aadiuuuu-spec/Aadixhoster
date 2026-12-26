@@ -1901,6 +1901,62 @@ def _extract_back_callback(call):
         pass
     return 'check_files'
 
+def create_admin_dashboard(user_id):
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.row(_inline_button("👥 Users & Access", callback_data="dash_users"),
+               _inline_button("📦 Projects & Reviews", callback_data="dash_projects"))
+    markup.row(_inline_button("⚙️ Bot Operations", callback_data="dash_operations"),
+               _inline_button("💳 Plans & Payments", callback_data="dash_finance"))
+    markup.row(_inline_button("📊 Analytics", callback_data="dash_analytics"),
+               _inline_button("🛡️ Security & Settings", callback_data="dash_security"))
+    if user_id == OWNER_ID:
+        markup.row(_inline_button("🧩 Features & Integrations", callback_data="dash_advanced"),
+                   _inline_button("👑 Admin Accounts", callback_data="admin_panel"))
+    markup.row(_inline_button("🔄 Refresh Dashboard", callback_data="dash_home"))
+    return markup
+
+
+def _dashboard_text(user_id):
+    running = sum(1 for info in bot_scripts.values()
+                  if info.get("process") and info["process"].poll() is None)
+    total_projects = sum(len(items) for items in user_files.values())
+    role = "OWNER" if user_id == OWNER_ID else "ADMIN"
+    return ("👑 *AadiXHost Control Center*\\n"
+            f"🔐 Role: *{role}*\\n"
+            f"👥 Registered users: *{len(active_users)}*\\n"
+            f"📦 Saved projects: *{total_projects}*\\n"
+            f"🟢 Running processes: *{running}*\\n"
+            f"🧑‍💻 Admin accounts: *{len(admin_ids)}*\\n\\n"
+            "Choose a section below to manage the hosting service.")
+
+
+def _show_dashboard_section(call, section):
+    pages = {
+        "users": ("👥 *Users & Access*\\nManage users, account access and restrictions.",
+                  [("👥 User Management", "user_management"), ("🧾 Pending User Approvals", "dash_userqueue")]),
+        "projects": ("📦 *Projects & Reviews*\\nReview uploads and saved projects before execution.",
+                     [("📋 Pending Uploads", "pending_files"), ("📦 Saved Project Queue", "dash_projectqueue"), ("▶️ Run Approved Scripts", "run_all_scripts")]),
+        "operations": ("⚙️ *Bot Operations*\\nControl service availability and announcements.",
+                       [("📢 Broadcast", "broadcast"), ("🔒 Lock / Unlock Bot", "lock_bot"), ("📢 Force-Join Channels", "channel_add"), ("▶️ Run All Scripts", "run_all_scripts")]),
+        "finance": ("💳 *Plans & Payments*\\nManage subscriptions, payment reviews and wallet operations.",
+                    [("💳 Subscriptions", "subscription"), ("🧾 Payment Review Queue", "dash_payments"), ("💰 Wallet & Ledger", "dash_wallet")]),
+        "analytics": ("📊 *Analytics & Monitoring*\\nInspect service health, usage, disk and revenue.",
+                      [("📊 Statistics", "stats"), ("📈 Advanced Analytics", "dash_analyticsx"), ("🖥️ Resource Monitor", "dash_monitorx"), ("🩺 Diagnostics", "dash_diagnostics")]),
+        "security": ("🛡️ *Security & Settings*\\nReview audit events and manage settings.",
+                     [("🧾 Audit Log", "dash_audit"), ("🎨 Themes", "dash_theme"), ("🛠️ Feature Flags", "dash_features")]),
+        "advanced": ("🧩 *Features & Integrations*\\nManage scheduler, webhooks, backups and plans.",
+                     [("🗓️ Scheduler", "dash_scheduler"), ("🔗 Webhooks", "dash_webhooks"), ("🐙 GitHub Backup", "dash_github"), ("💎 Plans", "dash_plans"), ("📤 Data Export", "dash_export")])
+    }
+    title, buttons = pages[section]
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    for label, callback in buttons:
+        markup.add(_inline_button(label, callback_data=callback))
+    markup.add(_inline_button("🏠 Dashboard Home", callback_data="dash_home"))
+    bot.answer_callback_query(call.id)
+    bot.edit_message_text(title, call.message.chat.id, call.message.message_id,
+                          parse_mode="Markdown", reply_markup=markup)
+
+
 def create_admin_panel():
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
@@ -2601,7 +2657,9 @@ def _logic_admin_panel(message):
     if message.from_user.id not in admin_ids:
         bot.reply_to(message, "⚠️ Admin permissions required.")
         return
-    bot.reply_to(message, "👑 *Admin Panel*\nManage admins.", reply_markup=create_admin_panel(), parse_mode='Markdown')
+    bot.reply_to(message, _dashboard_text(message.from_user.id),
+                 reply_markup=create_admin_dashboard(message.from_user.id),
+                 parse_mode='Markdown')
 
 def _logic_run_all_scripts(message_or_call):
     if isinstance(message_or_call, telebot.types.Message):
@@ -2829,49 +2887,19 @@ def ping(message):
     bot.edit_message_text(f"🏓 Pong! Latency: `{latency} ms`", message.chat.id, msg.message_id, parse_mode='Markdown')
 
 def _logic_help(message):
-    help_msg = "\n".join([
-            "📖 *Help & Guide*",
-            "──────────────────────",
-            "🤖 *˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼* runs your Telegram bots 24/7 — upload, get approval, and start!",
-            "",
-            "⚡ *User Commands*",
-            "📤 /uploadfile — Upload a .py / .js / .zip project",
-            "📂 /checkfiles — Manage your projects",
-            "📦 /manualinstall — Install a package",
-            "👤 /myinfo — Profile and usage",
-            "🏓 /ping — Check response speed",
-            "🎁 /referral — Get your referral link",
-            "💳 /wallet — View wallet balance",
-            "🧾 /payrequest — Submit a manual payment reference",
-            "📄 /paymentstatus — Check payment requests",
-            "📚 /wallethistory — View wallet transactions",
-            "🎫 /ticket — Contact support",
-            "🎟️ /redeem CODE — Redeem a coupon",
-            "🔎 /scanproject PROJECT_NAME — Scan project files",
-            "🌐 /tunnel_start PROJECT PORT — Publish a running web app",
-            "🛑 /tunnel_stop PROJECT — Stop a project tunnel",
-            "🔗 /tunnels — View tunnel links",
-            "💎 /plan_status — View your plan",
-            "🎨 /theme [NAME] — View or change your theme",
-            "──────────────────────",
-            "📁 *Supported formats:* .py, .js, .zip",
-            "🔐 Uploaded projects require account and project approval before execution."
-    ])
-    if message.from_user and message.from_user.id == OWNER_ID:
-        help_msg += (
-            "\n\n👑 *Owner Commands*\n"
-            " /userqueue · /userapprove ID · /userreject ID [reason] · /useraccess ID · /projectqueue\n"
-            " /payments · /paymentapprove ID · /paymentreject ID REASON\n"
-            " /walletcredit USER_ID AMOUNT · /walletdebit USER_ID AMOUNT\n"
-            " /tickets · /ticketreply ID MESSAGE · /ticketclose ID\n"
-            " /coupon_create · /coupons · /coupon_delete · /schedule · /schedule_list · /schedule_cancel ID\n"
-            " /webhook_add · /webhooks · /webhook_delete ID · /webhook_test · /auditx\n"
-            " /statsx · /backupx · /githubstatus · /githubbackup · /githubfiles [path] · /githubdownload path\n"
-            " /admin2fa CODE · /admin2fa_logout · /admin2fa_status · /plansx · /plan_set · /plan_extend · /plan_clear\n"
-            " /analyticsx · /monitorx · /featuresx · /feature_set · /theme_set · /template_list · /template_set\n"
-            " /exportx · /janitorx · /processx · /diagnosticsx · /diskx · /revenuex · /expiringx\n"
-            " /subscriptions · /broadcast · /lockbot · /runallcode · /adminpanel · /usermanagement · /channeladd"
-        )
+    help_msg = (
+        "📖 *AadiXHost Help*\\n"
+        "━━━━━━━━━━━━━━━━━━\\n"
+        "🤖 Host your Telegram bots 24/7. Upload a project, wait for account and project approval, then start it.\\n\\n"
+        "📤 /uploadfile — Submit a .py, .js or .zip project\\n"
+        "📂 /checkfiles — Manage your projects\\n"
+        "📦 /manualinstall — Install a package\\n"
+        "👤 /myinfo — View profile and usage\\n"
+        "🏓 /ping — Check response speed\\n"
+        "❓ /help — Show this guide"
+    )
+    if message.from_user and message.from_user.id in admin_ids:
+        help_msg += "\\n\\n👑 Admin controls: open /adminpanel for the button dashboard."
     bot.reply_to(message, help_msg, parse_mode='Markdown')
 
 def _logic_channel_add(message, override_user_id=None):
@@ -3450,6 +3478,25 @@ def handle_callbacks(call):
         elif data == 'unlock_bot': admin_required_callback(call, unlock_bot_callback)
         elif data == 'run_all_scripts': admin_required_callback(call, run_all_scripts_callback)
         elif data == 'broadcast': admin_required_callback(call, broadcast_init_callback)
+        elif data == 'dash_home':
+            admin_required_callback(call, lambda c: (c.bot.answer_callback_query(c.id), c.bot.edit_message_text(_dashboard_text(c.from_user.id), c.message.chat.id, c.message.message_id, reply_markup=create_admin_dashboard(c.from_user.id), parse_mode='Markdown')))
+        elif data in {'dash_users','dash_projects','dash_operations','dash_finance','dash_analytics','dash_security','dash_advanced'}:
+            admin_required_callback(call, lambda c: _show_dashboard_section(c, data[5:]))
+        elif data == 'dash_userqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /userqueue to review pending user access."))
+        elif data == 'dash_projectqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /projectqueue to review saved project approvals."))
+        elif data == 'dash_payments': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /payments to review manual payment requests."))
+        elif data == 'dash_wallet': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Wallet actions: /walletcredit USER_ID AMOUNT and /walletdebit USER_ID AMOUNT."))
+        elif data == 'dash_analyticsx': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /analyticsx [DAYS] for advanced analytics."))
+        elif data == 'dash_monitorx': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /monitorx to view system resource usage."))
+        elif data == 'dash_diagnostics': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /diagnosticsx for system diagnostics."))
+        elif data == 'dash_audit': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Run /auditx to view the audit log."))
+        elif data == 'dash_theme': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /theme_set NAME to set the global theme."))
+        elif data == 'dash_features': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /featuresx and /feature_set KEY on|off to manage feature flags."))
+        elif data == 'dash_scheduler': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /schedule, /schedule_list or /schedule_cancel ID to manage broadcasts."))
+        elif data == 'dash_webhooks': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /webhooks, /webhook_add URL, /webhook_test or /webhook_delete ID."))
+        elif data == 'dash_github': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /githubstatus and /githubbackup to manage backups."))
+        elif data == 'dash_plans': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /plansx, /plan_set USER_ID PLAN [DAYS], /plan_extend USER_ID DAYS or /plan_clear USER_ID."))
+        elif data == 'dash_export': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /exportx users|projects|payments|audit to export data."))
         elif data == 'admin_panel': admin_required_callback(call, admin_panel_callback)
         elif data == 'add_admin': owner_required_callback(call, add_admin_init_callback)
         elif data == 'remove_admin': owner_required_callback(call, remove_admin_init_callback)
@@ -4149,7 +4196,7 @@ def broadcast_init_callback(call):
 def admin_panel_callback(call):
     bot.answer_callback_query(call.id)
     try:
-        bot.edit_message_text("👑 *Admin Panel*\nManage admins.",
+        bot.edit_message_text("👑 *Admin Accounts*\\nManage trusted admin accounts.",
                               call.message.chat.id, call.message.message_id,
                               reply_markup=create_admin_panel(), parse_mode='Markdown')
     except Exception as e: logger.error(f"Error showing admin panel: {e}")
