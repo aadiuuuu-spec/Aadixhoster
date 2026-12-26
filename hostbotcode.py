@@ -126,6 +126,8 @@ os.makedirs(IROTECH_DIR, exist_ok=True)
 os.makedirs(PENDING_ZIPS_DIR, exist_ok=True)
 
 bot = telebot.TeleBot(TOKEN)
+ADDON_HANDLERS = {}
+ADVANCED_HANDLERS = {}
 
 # --- UI-only presentation helpers (matched to Aadi-Hosting) ---
 _SMALL_CAPS = str.maketrans({
@@ -254,6 +256,23 @@ def init_db():
                      (user_id INTEGER, project_name TEXT, zip_path TEXT, file_name_zip TEXT,
                       main_file TEXT, patterns TEXT, queued_at TEXT,
                       PRIMARY KEY (user_id, project_name))''')
+        c.execute('''CREATE TABLE IF NOT EXISTS user_access_approvals
+                     (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending',
+                      reason TEXT, created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by INTEGER)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS project_access_approvals
+                     (user_id INTEGER NOT NULL, project_name TEXT NOT NULL,
+                      status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
+                      created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by INTEGER,
+                      PRIMARY KEY (user_id, project_name))''')
+        # Existing accounts and projects must be explicitly reviewed once.
+        _approval_now = datetime.now().isoformat()
+        c.execute("""INSERT OR IGNORE INTO user_access_approvals
+                     (user_id,status,created_at) SELECT user_id,'pending',? FROM active_users""",
+                  (_approval_now,))
+        c.execute("""INSERT OR IGNORE INTO project_access_approvals
+                     (user_id,project_name,status,created_at)
+                     SELECT user_id,project_name,'pending',? FROM user_files""",
+                  (_approval_now,))
         c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (OWNER_ID,))
         if ADMIN_ID != OWNER_ID:
             c.execute('INSERT OR IGNORE INTO admins (user_id) VALUES (?)', (ADMIN_ID,))
@@ -1415,6 +1434,10 @@ def save_user_file(user_id, project_name, main_file, file_type='py'):
         try:
             c.execute('INSERT OR REPLACE INTO user_files (user_id, project_name, main_file, file_type) VALUES (?, ?, ?, ?)',
                       (user_id, project_name, main_file, file_type))
+            c.execute("""INSERT OR IGNORE INTO project_access_approvals
+                         (user_id,project_name,status,reason,created_at)
+                         VALUES(?,?,'pending','Project requires owner review',?)""",
+                      (user_id, project_name, datetime.now().isoformat()))
             conn.commit()
             if user_id not in user_files: user_files[user_id] = []
             user_files[user_id] = [(pn, mf, ft) for pn, mf, ft in user_files[user_id] if pn != project_name]
@@ -1465,9 +1488,86 @@ def add_active_user(user_id):
             join_date = datetime.now().isoformat()
             c.execute('INSERT OR REPLACE INTO active_users (user_id, join_date, last_seen) VALUES (?, ?, ?)',
                       (user_id, join_date, join_date))
+            c.execute("""INSERT OR IGNORE INTO user_access_approvals
+                         (user_id,status,created_at) VALUES (?,'pending',?)""",
+                      (user_id, join_date))
             conn.commit()
         except Exception as e: logger.error(f"❌ Error adding active user {user_id}: {e}")
         finally: conn.close()
+
+def get_user_access_status(user_id):
+    """Unknown accounts are pending by default; the owner is trusted."""
+    if int(user_id) == OWNER_ID:
+        return "approved"
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            row = conn.execute("SELECT status FROM user_access_approvals WHERE user_id=?",
+                               (int(user_id),)).fetchone()
+            return row[0] if row else "pending"
+        finally:
+            conn.close()
+
+def set_user_access_status(user_id, status, reason="", reviewed_by=None):
+    if status not in ("pending", "approved", "rejected"):
+        raise ValueError("Invalid user access status")
+    stamp = datetime.now().isoformat()
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            conn.execute("""INSERT INTO user_access_approvals
+                (user_id,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET status=excluded.status,
+                reason=excluded.reason,reviewed_at=excluded.reviewed_at,reviewed_by=excluded.reviewed_by""",
+                (int(user_id), status, (reason or "")[:300], stamp, stamp, reviewed_by))
+            if status == "rejected":
+                conn.execute("""UPDATE project_access_approvals
+                    SET status='pending',reason='User access rejected; project review required',
+                    reviewed_at=NULL,reviewed_by=NULL WHERE user_id=?""", (int(user_id),))
+            conn.commit()
+        finally:
+            conn.close()
+
+def get_project_access_status(user_id, project_name):
+    if int(user_id) == OWNER_ID:
+        return "approved"
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            row = conn.execute("""SELECT status FROM project_access_approvals
+                                  WHERE user_id=? AND project_name=?""",
+                               (int(user_id), str(project_name))).fetchone()
+            return row[0] if row else "pending"
+        finally:
+            conn.close()
+
+def set_project_access_status(user_id, project_name, status, reason="", reviewed_by=None):
+    if status not in ("pending", "approved", "rejected"):
+        raise ValueError("Invalid project access status")
+    stamp = datetime.now().isoformat()
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            conn.execute("""INSERT INTO project_access_approvals
+                (user_id,project_name,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(user_id,project_name) DO UPDATE SET status=excluded.status,
+                reason=excluded.reason,reviewed_at=excluded.reviewed_at,reviewed_by=excluded.reviewed_by""",
+                (int(user_id), str(project_name), status, (reason or "")[:300],
+                 stamp, stamp, reviewed_by))
+            conn.commit()
+        finally:
+            conn.close()
+
+def execution_approval_error(user_id, project_name):
+    user_status = get_user_access_status(user_id)
+    if user_status != "approved":
+        return "⏳ Your account is %s. Ask the owner to review your access." % user_status
+    project_status = get_project_access_status(user_id, project_name)
+    if project_status != "approved":
+        return "⏳ This project is %s. It needs separate owner approval." % project_status
+    return None
 
 def save_subscription(user_id, expiry):
     with DB_LOCK:
@@ -1591,6 +1691,13 @@ def save_pending_script_db(user_id, project_name, entry):
     with DB_LOCK:
         conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
         try:
+            conn.execute("""INSERT INTO project_access_approvals
+                (user_id,project_name,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,'pending','New upload awaiting owner review',?,NULL,NULL)
+                ON CONFLICT(user_id,project_name) DO UPDATE SET status='pending',
+                reason='New upload awaiting owner review',created_at=excluded.created_at,
+                reviewed_at=NULL,reviewed_by=NULL""",
+                (user_id, project_name, datetime.now().isoformat()))
             conn.execute(
                 '''INSERT OR REPLACE INTO pending_scripts
                    (user_id, project_name, file_path, file_type, is_safe, security_msg, chat_id, main_file, queued_at)
@@ -1636,6 +1743,13 @@ def save_pending_zip_db(user_id, project_name, entry):
     with DB_LOCK:
         conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
         try:
+            conn.execute("""INSERT INTO project_access_approvals
+                (user_id,project_name,status,reason,created_at,reviewed_at,reviewed_by)
+                VALUES(?,?,'pending','New ZIP upload awaiting owner review',?,NULL,NULL)
+                ON CONFLICT(user_id,project_name) DO UPDATE SET status='pending',
+                reason='New ZIP upload awaiting owner review',created_at=excluded.created_at,
+                reviewed_at=NULL,reviewed_by=NULL""",
+                (user_id, project_name, datetime.now().isoformat()))
             conn.execute(
                 '''INSERT OR REPLACE INTO pending_zips
                    (user_id, project_name, zip_path, file_name_zip, main_file, patterns, queued_at)
@@ -1839,6 +1953,10 @@ def run_script(script_path, script_owner_id, user_folder, project_name, message_
     if attempt > max_attempts:
         bot.reply_to(message_obj_for_reply, f"❌ Failed to run project `{project_name}` after {max_attempts} attempts.", parse_mode='Markdown')
         return
+    approval_error = execution_approval_error(script_owner_id, project_name)
+    if approval_error:
+        bot.reply_to(message_obj_for_reply, approval_error)
+        return
     script_key = f"{script_owner_id}_{project_name}"
     logger.info(f"Attempt {attempt} to run: {script_path} (Key: {script_key})")
     try:
@@ -1937,6 +2055,10 @@ def run_js_script(script_path, script_owner_id, user_folder, project_name, messa
     max_attempts = 2
     if attempt > max_attempts:
         bot.reply_to(message_obj_for_reply, f"❌ Failed to run `{project_name}` after {max_attempts} attempts.", parse_mode='Markdown')
+        return
+    approval_error = execution_approval_error(script_owner_id, project_name)
+    if approval_error:
+        bot.reply_to(message_obj_for_reply, approval_error)
         return
     script_key = f"{script_owner_id}_{project_name}"
     logger.info(f"Attempt {attempt} to run JS: {script_path} (Key: {script_key})")
@@ -2178,6 +2300,17 @@ def _logic_send_welcome(message):
         bot.send_message(chat_id, "🔒 *Bot Temporarily Locked*\n\nThe admin has disabled the bot. Please try again later.", parse_mode='Markdown')
         return
 
+    try:
+        _referral_processor = ADDON_HANDLERS.get("process_referral_start")
+        if _referral_processor:
+            _referral_processor(message)
+    except Exception:
+        logger.exception("Referral start processing failed")
+    if user_id != OWNER_ID and get_user_access_status(user_id) != "approved":
+        try:
+            bot.send_message(chat_id, "🔐 Your account is awaiting owner approval. You can submit projects, but they cannot run until your account and each project are approved.")
+        except Exception:
+            pass
     # Re-register users who exist in DB (have files) but not in active_users in memory
     # This happens when the bot is restarted without persistent state in memory
     if user_id not in active_users:
@@ -2207,6 +2340,7 @@ def _logic_send_welcome(message):
                     f"✳️ *Username:* @{safe_username}\n"
                     f"🆔 *ID:* `{user_id}`\n"
                     f"📝 *Bio:* {safe_bio}\n"
+                    f"🔐 *Access:* Pending owner approval — use /userqueue\n"
                     f"──────────────────────")
                 bot.send_message(OWNER_ID, notif, parse_mode='Markdown')
                 if notification_photo_file_id: bot.send_photo(OWNER_ID, notification_photo_file_id, caption=f"New user {user_id}")
@@ -2271,6 +2405,9 @@ def _logic_updates_channel(message):
 
 def _logic_upload_file(message):
     user_id = message.from_user.id
+    if user_id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+        bot.reply_to(message, '🛠️ Hosting is in maintenance mode. Please try again later.')
+        return
     if not check_force_join(message):
         return
     if is_user_banned(user_id):
@@ -2667,7 +2804,16 @@ def execute_broadcast(broadcast_text, photo_id, video_id, caption, admin_chat_id
 # --- Command Handlers ---
 # ============================================================
 @bot.message_handler(commands=['start'])
-def command_send_welcome(message): _logic_send_welcome(message)
+def command_send_welcome(message):
+    # Referral reward handler runs before the welcome flow registers the user,
+    # so existing users cannot claim a reward by reopening a referral URL.
+    try:
+        referral_handler = ADDON_HANDLERS.get("process_referral_start")
+        if referral_handler:
+            referral_handler(message)
+    except Exception:
+        logger.exception("Referral start handler failed")
+    _logic_send_welcome(message)
 
 @bot.message_handler(commands=['help'])
 def command_help(message): _logic_help(message)
@@ -2693,7 +2839,28 @@ def _logic_help(message):
         "📂 `/checkfiles` — Manage your bots\n"
         "📦 `/manualinstall` — Install a package\n"
         "👤 `/myinfo` — Your profile & usage\n"
-        "🏓 `/ping` — Check response speed\n\n"
+        "🏓 `/ping` — Check response speed\n"
+        "🎁 `/referral` — Share your referral link\n"
+        "💳 `/wallet` — View wallet balance\n"
+        "🧾 `/payrequest` — Submit a manual payment reference\n"
+        "📄 `/paymentstatus` — Check your payment requests\n"
+        "📚 `/wallethistory` — View wallet transactions\n"
+        "🎫 `/ticket` — Contact support\n"
+        "🎟️ `/redeem CODE` — Redeem a coupon\n"
+        "🔎 `/scanproject PROJECT_NAME` — Scan your project files\n"
+        "👥 `/userqueue`, `/userapprove ID`, `/userreject ID [reason]`, `/useraccess ID` — review account access\n"
+        "📦 `/projectqueue` — review saved projects separately after user approval\n"
+        "🌐 `/tunnel_start PROJECT PORT` — Publish your running web app\n"
+        "🛑 `/tunnel_stop PROJECT` — Stop your project tunnel\n"
+        "🔗 `/tunnels` — View your tunnel links\n"
+        "💎 `/plan_status` — View your current plan\n"
+        "🎨 `/theme` or `/theme NAME` — View or change your panel theme\n"
+        "💸 `/payments` — Owner payment review queue\n"
+        "🧾 `/paymentapprove ID` or `/paymentreject ID reason` — Review payment\n"
+        "──────────────────────\n"
+        "Owner wallet: `/walletcredit USER_ID AMOUNT` · `/walletdebit USER_ID AMOUNT`\n"
+        "──────────────────────\n"
+        "Owner tools: `/tickets`, `/coupon_create`, `/coupons`, `/coupon_delete`, `/payments`, `/schedule`, `/schedule_list`, `/schedule_cancel ID`, `/webhook_add`, `/webhooks`, `/webhook_delete ID`, `/webhook_test`, `/auditx`, `/statsx`, `/backupx`, `/githubstatus`, `/githubbackup`, `/githubfiles [path]`, `/githubdownload path`, `/admin2fa CODE`, `/admin2fa_logout`, `/admin2fa_status`, `/plansx`, `/plan_set`, `/plan_extend`, `/plan_clear`, `/plan_status`, `/analyticsx`, `/monitorx`, `/featuresx`, `/feature_set`, `/theme_set`, `/template_list`, `/template_set`, `/exportx`, `/janitorx`, `/processx`, `/diagnosticsx`, `/diskx`, `/revenuex`, `/expiringx`, `/tunnels`\n\n"
         "──────────────────────\n"
         "📁 *Supported Formats*\n\n"
         "🐍 `.py` — Python scripts\n"
@@ -2785,6 +2952,19 @@ def setup_command_menu():
         types.BotCommand('ping',           '🏓 Ping the bot'),
         types.BotCommand('manualinstall',  '📦 Install a Python / Node.js module'),
         types.BotCommand('myinfo',         '👤 View your profile, status & file usage'),
+        types.BotCommand('referral',       '🎁 Get your referral link'),
+        types.BotCommand('wallet',         '💳 View wallet balance'),
+        types.BotCommand('payrequest',     '🧾 Submit a payment reference'),
+        types.BotCommand('paymentstatus',  '📄 Check payment request status'),
+        types.BotCommand('wallethistory',  '📚 View wallet transactions'),
+        types.BotCommand('ticket',         '🎫 Contact support'),
+        types.BotCommand('redeem',         '🎟️ Redeem a coupon'),
+        types.BotCommand('scanproject',    '🔎 Scan your project files'),
+        types.BotCommand('tunnel_start',   '🌐 Start a Cloudflare tunnel'),
+        types.BotCommand('tunnel_stop',    '🛑 Stop your Cloudflare tunnel'),
+        types.BotCommand('tunnels',        '🔗 View your tunnel links'),
+        types.BotCommand('plan_status',   '💎 View your hosting plan'),
+        types.BotCommand('theme',         '🎨 Choose your panel theme'),
     ]
 
     # ------------------------------------------------------------------
@@ -2799,6 +2979,50 @@ def setup_command_menu():
         types.BotCommand('usermanagement',  '👥 Ban / unban / inspect users'),
         types.BotCommand('channeladd',      '📢 Set / remove mandatory join channel'),
     ]
+    owner_extra_commands = [
+        types.BotCommand('tickets',          '🎫 Review support tickets'),
+        types.BotCommand('payments',         '💸 Review payment requests'),
+        types.BotCommand('schedule',         '🗓️ Schedule a broadcast'),
+        types.BotCommand('schedule_list',    '📋 View scheduled broadcasts'),
+        types.BotCommand('schedule_cancel',  '🛑 Cancel a scheduled broadcast'),
+        types.BotCommand('coupon_create',    '🎟️ Create a coupon'),
+        types.BotCommand('coupons',          '📃 List coupons'),
+        types.BotCommand('coupon_delete',   '🗑️ Delete a coupon'),
+        types.BotCommand('webhook_add',      '🔗 Add a webhook endpoint'),
+        types.BotCommand('webhook_delete',   '🗑️ Delete a webhook endpoint'),
+        types.BotCommand('webhook_test',     '🧪 Test webhook endpoints'),
+        types.BotCommand('webhooks',         '🔗 Manage webhook endpoints'),
+        types.BotCommand('githubstatus',     '🐙 Check private GitHub backup'),
+        types.BotCommand('githubbackup',     '💾 Back up database to GitHub'),
+        types.BotCommand('admin2fa',        '🔐 Unlock owner add-on tools with TOTP'),
+        types.BotCommand('admin2fa_logout',  '🔒 Lock owner add-on tools'),
+        types.BotCommand('admin2fa_status',  '🔐 Check owner add-on 2FA status'),
+        types.BotCommand('statsx',           '📊 Extended hosting statistics'),
+        types.BotCommand('backupx',          '💾 Download database backup'),
+        types.BotCommand('plansx',           '💎 View plan catalogue'),
+        types.BotCommand('plan_set',         '➕ Assign a user plan'),
+        types.BotCommand('plan_extend',      '⏳ Extend a user plan'),
+        types.BotCommand('plan_clear',       '🗑️ Clear a user plan'),
+        types.BotCommand('analyticsx',       '📈 Advanced admin analytics'),
+        types.BotCommand('monitorx',         '🖥️ System resource monitor'),
+        types.BotCommand('featuresx',        '🎚️ View feature flags'),
+        types.BotCommand('feature_set',      '🔧 Toggle a feature flag'),
+        types.BotCommand('theme_set',        '🎨 Set global theme'),
+        types.BotCommand('template_list',    '📝 List message templates'),
+        types.BotCommand('template_set',     '✏️ Edit a message template'),
+        types.BotCommand('exportx',          '📤 Export admin data CSV'),
+        types.BotCommand('janitorx',         '🧹 Preview or run cleanup'),
+        types.BotCommand('processx',          '📈 Inspect a project process'),
+        types.BotCommand('diagnosticsx',     '🩺 Run system diagnostics'),
+        types.BotCommand('diskx',             '💽 View disk usage'),
+        types.BotCommand('revenuex',          '💰 Revenue and growth report'),
+        types.BotCommand('expiringx',         '⏳ View upcoming plan expiries'),
+        types.BotCommand('userqueue',         '👥 Review pending user access'),
+        types.BotCommand('userapprove',       '✅ Approve a user ID'),
+        types.BotCommand('userreject',        '❌ Reject a user ID'),
+        types.BotCommand('useraccess',        '🔎 Inspect user and project access'),
+        types.BotCommand('projectqueue',      '📦 Review saved projects'),
+    ]
 
     try:
         # Set default scope for all users
@@ -2807,11 +3031,15 @@ def setup_command_menu():
     except Exception as e:
         logger.error(f"❌ Failed to set default command menu: {e}")
 
-    # Set extended menu for each admin individually
+    # Set the existing admin menu for admins; owner-only add-on commands
+    # are exposed only to OWNER_ID, matching their authorization checks.
     for admin_id in admin_ids:
         try:
+            commands_for_chat = user_commands + admin_extra_commands
+            if admin_id == OWNER_ID:
+                commands_for_chat += owner_extra_commands
             bot.set_my_commands(
-                user_commands + admin_extra_commands,
+                commands_for_chat,
                 scope=types.BotCommandScopeChat(chat_id=admin_id)
             )
             logger.info(f"✅ Extended command menu set for admin {admin_id}.")
@@ -2869,6 +3097,9 @@ def cmd_channel_add(message): _logic_channel_add(message)
 @bot.message_handler(content_types=['document'])
 def handle_file_upload_doc(message):
     user_id = message.from_user.id
+    if user_id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+        bot.reply_to(message, '🛠️ Hosting is in maintenance mode. Please try again later.')
+        return
     chat_id = message.chat.id
     doc = message.document
     logger.info(f"Doc from {user_id}: {doc.file_name} ({doc.mime_type}), Size: {doc.file_size}")
@@ -3226,6 +3457,11 @@ def handle_callbacks(call):
         elif data.startswith('pending_user_'): admin_required_callback(call, pending_user_callback)
         elif data.startswith('chat_user_'): admin_required_callback(call, chat_user_callback)
         elif data.startswith('admin_user_files_'): admin_required_callback(call, admin_user_files_callback)
+        # Two-stage user/project access approvals
+        elif data.startswith('ua_'): owner_required_callback(call, lambda c: process_user_access_callback(c, True))
+        elif data.startswith('ur_'): owner_required_callback(call, lambda c: process_user_access_callback(c, False))
+        elif data.startswith('pa_'): owner_required_callback(call, lambda c: process_project_access_callback(c, True))
+        elif data.startswith('pr_'): owner_required_callback(call, lambda c: process_project_access_callback(c, False))
         # File Approval callbacks
         elif data.startswith('approve_file_'): owner_required_callback(call, process_approve_file)
         elif data.startswith('reject_file_'): owner_required_callback(call, process_reject_file)
@@ -3439,6 +3675,9 @@ def um_file_control_callback(call):
 
 def start_bot_callback(call):
     try:
+        if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+            bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
+            return
         _, script_owner_id_str, project_name = call.data.split('_', 2)
         script_owner_id = int(script_owner_id_str)
         requesting_user_id = call.from_user.id
@@ -3447,6 +3686,10 @@ def start_bot_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Permission denied.", show_alert=True); return
         if script_owner_id != OWNER_ID and (not SUPPORT_GROUP_ID or not is_user_in_channel(script_owner_id, SUPPORT_GROUP_ID)):
             bot.answer_callback_query(call.id, "The project owner must remain in the mandatory support group.", show_alert=True); return
+        approval_error = execution_approval_error(script_owner_id, project_name)
+        if approval_error:
+            bot.answer_callback_query(call.id, approval_error, show_alert=True)
+            return
         user_files_list = user_files.get(script_owner_id, [])
         file_info = next((f for f in user_files_list if f[0] == project_name), None)
         if not file_info:
@@ -3543,12 +3786,19 @@ def stop_bot_callback(call):
 
 def restart_bot_callback(call):
     try:
+        if call.from_user.id not in admin_ids and ADVANCED_HANDLERS.get('feature_enabled', lambda key: False)('maintenance_mode'):
+            bot.answer_callback_query(call.id, 'Hosting is in maintenance mode.', show_alert=True)
+            return
         _, script_owner_id_str, project_name = call.data.split('_', 2)
         script_owner_id = int(script_owner_id_str)
         requesting_user_id = call.from_user.id
         chat_id_for_reply = call.message.chat.id
         if not (requesting_user_id == script_owner_id or requesting_user_id in admin_ids):
             bot.answer_callback_query(call.id, "⚠️ Permission denied.", show_alert=True); return
+        approval_error = execution_approval_error(script_owner_id, project_name)
+        if approval_error:
+            bot.answer_callback_query(call.id, approval_error, show_alert=True)
+            return
         user_files_list = user_files.get(script_owner_id, [])
         file_info = next((f for f in user_files_list if f[0] == project_name), None)
         if not file_info:
@@ -4476,6 +4726,203 @@ def process_remove_user_limit(message):
         logger.error(f"Error removing limit: {e}"); bot.reply_to(message, f"❌ Error: {str(e)}")
 
 # ============================================================
+# --- Two-stage access approval: owner commands and callbacks ---
+# ============================================================
+def _owner_only_message(message):
+    if message.from_user.id != OWNER_ID:
+        bot.reply_to(message, "⚠️ Only the bot owner can review access.")
+        return False
+    return True
+
+def _stop_user_projects(user_id):
+    prefix = str(int(user_id)) + "_"
+    for key, process_info in list(bot_scripts.items()):
+        if str(key).startswith(prefix):
+            try:
+                kill_process_tree(process_info)
+            except Exception:
+                logger.exception("Could not stop rejected user's project %s", key)
+            bot_scripts.pop(key, None)
+
+@bot.message_handler(commands=["userqueue"])
+def userqueue_cmd(message):
+    if not _owner_only_message(message):
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute("""SELECT user_id,created_at FROM user_access_approvals
+                                   WHERE status='pending' ORDER BY created_at LIMIT 40""").fetchall()
+        finally:
+            conn.close()
+    if not rows:
+        bot.reply_to(message, "✅ No users are waiting for access approval.")
+        return
+    bot.reply_to(message, "👥 Pending user access approvals: %s" % len(rows))
+    for uid, created_at in rows:
+        markup = types.InlineKeyboardMarkup()
+        markup.row(
+            _inline_button("✅ Approve user", callback_data="ua_%s" % uid),
+            _inline_button("❌ Reject user", callback_data="ur_%s" % uid)
+        )
+        try:
+            bot.send_message(message.chat.id,
+                "👤 User ID: %s\nSubmitted: %s\nAccess: PENDING\n\nApprove the user first; each project still needs separate approval." %
+                (uid, (created_at or "")[:16]), reply_markup=markup)
+        except Exception:
+            logger.exception("Could not render user approval row for %s", uid)
+
+@bot.message_handler(commands=["userapprove"])
+def userapprove_cmd(message):
+    if not _owner_only_message(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        bot.reply_to(message, "Use: /userapprove USER_ID")
+        return
+    uid = int(parts[1])
+    set_user_access_status(uid, "approved", "Approved by owner", OWNER_ID)
+    try:
+        bot.send_message(uid, "✅ Your AadiXHost account access is approved. Each uploaded project still requires separate owner approval.")
+    except Exception:
+        pass
+    bot.reply_to(message, "✅ User %s approved. Project approvals remain separate." % uid)
+
+@bot.message_handler(commands=["userreject"])
+def userreject_cmd(message):
+    if not _owner_only_message(message):
+        return
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        bot.reply_to(message, "Use: /userreject USER_ID [reason]")
+        return
+    uid = int(parts[1])
+    reason = parts[2][:300] if len(parts) == 3 else "Access not approved"
+    set_user_access_status(uid, "rejected", reason, OWNER_ID)
+    _stop_user_projects(uid)
+    try:
+        bot.send_message(uid, "❌ Your AadiXHost access request was rejected. Reason: %s" % reason)
+    except Exception:
+        pass
+    bot.reply_to(message, "❌ User %s rejected. Any running projects were stopped." % uid)
+
+@bot.message_handler(commands=["useraccess"])
+def useraccess_cmd(message):
+    if not _owner_only_message(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        bot.reply_to(message, "Use: /useraccess USER_ID")
+        return
+    uid = int(parts[1])
+    status = get_user_access_status(uid)
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            projects = conn.execute("""SELECT project_name,status FROM project_access_approvals
+                                       WHERE user_id=? ORDER BY project_name""", (uid,)).fetchall()
+            reason_row = conn.execute("SELECT reason FROM user_access_approvals WHERE user_id=?", (uid,)).fetchone()
+        finally:
+            conn.close()
+    detail = "\n".join("• %s — %s" % (name, state.upper()) for name, state in projects) or "No project records."
+    bot.reply_to(message, "User: %s\nAccess: %s\nReason: %s\n\nProjects:\n%s" %
+                 (uid, status.upper(), (reason_row[0] if reason_row and reason_row[0] else "—"), detail))
+
+@bot.message_handler(commands=["projectqueue"])
+def projectqueue_cmd(message):
+    if not _owner_only_message(message):
+        return
+    with DB_LOCK:
+        conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+        try:
+            rows = conn.execute("""SELECT p.user_id,p.project_name,p.created_at
+                FROM project_access_approvals p
+                JOIN user_files f ON f.user_id=p.user_id AND f.project_name=p.project_name
+                WHERE p.status='pending' ORDER BY p.created_at LIMIT 40""").fetchall()
+        finally:
+            conn.close()
+    if not rows:
+        bot.reply_to(message, "✅ No saved projects are waiting for project approval. New uploads are in /pending_files.")
+        return
+    bot.reply_to(message, "📦 Saved projects awaiting separate approval: %s" % len(rows))
+    for uid, project_name, created_at in rows:
+        user_state = get_user_access_status(uid)
+        markup = types.InlineKeyboardMarkup()
+        markup.row(
+            _inline_button("✅ Approve project", callback_data="pa_%s_%s" % (uid, project_name)),
+            _inline_button("❌ Reject project", callback_data="pr_%s_%s" % (uid, project_name))
+        )
+        bot.send_message(message.chat.id,
+            "User: %s (%s)\nProject: %s\nSubmitted: %s\nUser access: %s\nProject access: PENDING" %
+            (uid, user_state.upper(), project_name, (created_at or "")[:16], user_state.upper()),
+            reply_markup=markup)
+
+def process_user_access_callback(call, approved):
+    try:
+        uid = int(call.data.split("_", 1)[1])
+        if uid <= 0:
+            raise ValueError("Invalid user id")
+        state = "approved" if approved else "rejected"
+        reason = "Approved by owner" if approved else "Rejected by owner"
+        set_user_access_status(uid, state, reason, OWNER_ID)
+        if not approved:
+            _stop_user_projects(uid)
+        try:
+            bot.send_message(uid, "✅ Your account access is approved. Projects still need separate approval." if approved
+                             else "❌ Your account access request was rejected.")
+        except Exception:
+            pass
+        bot.answer_callback_query(call.id, "User %s." % state, show_alert=True)
+        try:
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.exception("User access callback failed")
+        bot.answer_callback_query(call.id, "Could not update user access: %s" % str(exc)[:100], show_alert=True)
+
+def process_project_access_callback(call, approved):
+    try:
+        _, uid_text, project_name = call.data.split("_", 2)
+        uid = int(uid_text)
+        if get_user_access_status(uid) != "approved":
+            bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
+            return
+        with DB_LOCK:
+            conn = sqlite3.connect(DATABASE_PATH, check_same_thread=False)
+            try:
+                exists = conn.execute("SELECT 1 FROM user_files WHERE user_id=? AND project_name=?",
+                                      (uid, project_name)).fetchone()
+            finally:
+                conn.close()
+        if not exists:
+            bot.answer_callback_query(call.id, "Saved project not found; check /pending_files for new uploads.", show_alert=True)
+            return
+        state = "approved" if approved else "rejected"
+        set_project_access_status(uid, project_name, state,
+                                  "Approved by owner" if approved else "Rejected by owner", OWNER_ID)
+        if not approved:
+            process_info = bot_scripts.pop("%s_%s" % (uid, project_name), None)
+            if process_info:
+                try:
+                    kill_process_tree(process_info)
+                except Exception:
+                    logger.exception("Could not stop rejected project")
+        try:
+            bot.send_message(uid, "✅ Your project '%s' is approved. You can start it now." % project_name
+                             if approved else "❌ Your project '%s' was rejected by the owner." % project_name)
+        except Exception:
+            pass
+        bot.answer_callback_query(call.id, "Project %s." % state, show_alert=True)
+        try:
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.exception("Project access callback failed")
+        bot.answer_callback_query(call.id, "Could not update project approval: %s" % str(exc)[:100], show_alert=True)
+
+# ============================================================
 # --- File Approval Callbacks ---
 # ============================================================
 def process_approve_file(call):
@@ -4487,6 +4934,9 @@ def process_approve_file(call):
     project_name = data_parts[3]
     if user_id not in pending_script_files or project_name not in pending_script_files[user_id]:
         bot.answer_callback_query(call.id, "❌ Pending entry not found.", show_alert=True); return
+    if get_user_access_status(user_id) != "approved":
+        bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
+        return
     entry = pending_script_files[user_id][project_name]
     file_path = entry['path']
     file_type = entry['type']
@@ -4495,6 +4945,8 @@ def process_approve_file(call):
     if not os.path.exists(file_path):
         bot.answer_callback_query(call.id, "❌ File not found.", show_alert=True); return
     try:
+        set_project_access_status(user_id, project_name, "approved",
+                                  "Owner approved project upload", OWNER_ID)
         if file_type == 'js': handle_js_file(file_path, user_id, project_folder, main_file, call.message, project_name)
         elif file_type == 'py': handle_py_file(file_path, user_id, project_folder, main_file, call.message, project_name)
         # Clean up from pending
@@ -4521,6 +4973,14 @@ def process_reject_file(call):
         bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
     user_id = int(data_parts[2])
     project_name = data_parts[3]
+    set_project_access_status(user_id, project_name, "rejected",
+                              "Rejected by owner", OWNER_ID)
+    running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
+    if running_info:
+        try:
+            kill_process_tree(running_info)
+        except Exception:
+            logger.exception("Could not stop rejected project %s/%s", user_id, project_name)
     if user_id in pending_script_files and project_name in pending_script_files[user_id]:
         entry = pending_script_files[user_id][project_name]
         file_path = entry.get('path', '')
@@ -4547,7 +5007,12 @@ def process_approve_zip(call):
         bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
     user_id = int(data_parts[2])
     project_name = data_parts[3]
+    if get_user_access_status(user_id) != "approved":
+        bot.answer_callback_query(call.id, "Approve this user first with /userqueue.", show_alert=True)
+        return
     if user_id in pending_zip_files and project_name in pending_zip_files[user_id]:
+        set_project_access_status(user_id, project_name, "approved",
+                                  "Owner approved ZIP project", OWNER_ID)
         zip_entry = pending_zip_files[user_id][project_name]
         file_content = zip_entry['content'] if isinstance(zip_entry, dict) else zip_entry
         file_name_zip = zip_entry.get('file_name_zip', f"{project_name}.zip") if isinstance(zip_entry, dict) else f"{project_name}.zip"
@@ -4576,6 +5041,14 @@ def process_reject_zip(call):
         bot.answer_callback_query(call.id, "❌ Invalid data.", show_alert=True); return
     user_id = int(data_parts[2])
     project_name = data_parts[3]
+    set_project_access_status(user_id, project_name, "rejected",
+                              "Rejected by owner", OWNER_ID)
+    running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
+    if running_info:
+        try:
+            kill_process_tree(running_info)
+        except Exception:
+            logger.exception("Could not stop rejected ZIP project %s/%s", user_id, project_name)
     if user_id in pending_zip_files and project_name in pending_zip_files[user_id]:
         del pending_zip_files[user_id][project_name]
         if not pending_zip_files[user_id]: del pending_zip_files[user_id]
@@ -4755,6 +5228,7 @@ atexit.register(cleanup)
 # --- Main Execution ---
 # ============================================================
 if __name__ == '__main__':
+    from hostpy_addons import register_addons
     def startup():
         """Initialize DB and load persisted data. Called once at startup."""
         init_db()
@@ -4766,6 +5240,9 @@ if __name__ == '__main__':
                 f"📊 Data Dir: {IROTECH_DIR}\n🔑 Owner ID: {OWNER_ID}\n"
                 f"🛡️ Admins: {len(admin_ids)} | 🚫 Banned: {len(banned_users)}\n" + "="*50)
     startup()
+    ADDON_HANDLERS = register_addons(bot, OWNER_ID, DATABASE_PATH, DATA_DIR, logger, user_subscriptions, active_users, UPLOAD_BOTS_DIR)
+    from hostpy_advanced import register_advanced
+    ADVANCED_HANDLERS = register_advanced(bot, OWNER_ID, DATABASE_PATH, UPLOAD_BOTS_DIR, bot_scripts, active_users, user_subscriptions, logger, ADDON_HANDLERS.get("owner"))
     keep_alive()
     setup_command_menu()
     logger.info("🚀 Starting polling...")
