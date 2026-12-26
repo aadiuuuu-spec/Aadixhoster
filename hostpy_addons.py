@@ -40,7 +40,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
     owner_session_lock = threading.RLock()
 
     def verify_totp(code):
-        if not totp_secret or not re.fullmatch(r"\\d{6}", str(code or "")):
+        if not totp_secret or not re.fullmatch(r"\d{6}", str(code or "")):
             return False
         try:
             key = base64.b32decode(totp_secret + "=" * ((8 - len(totp_secret) % 8) % 8), casefold=True)
