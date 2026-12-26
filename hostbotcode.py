@@ -3204,7 +3204,7 @@ BUTTON_TEXT_TO_LOGIC = {
     "📢 Channel Add": _logic_channel_add,
 }
 
-def setup_command_menu():
+def setup_command_menu(chat_id=None):
     """Register the bot's slash-command menu with Telegram.
 
     • Regular users see a concise set of everyday commands.
@@ -3309,27 +3309,32 @@ def setup_command_menu():
         types.BotCommand('projectqueue',      '📦 Review saved projects'),
     ]
 
-    try:
-        # Set default scope for all users
-        bot.set_my_commands(user_commands, scope=types.BotCommandScopeDefault())
-        logger.info("✅ Command menu set for all users.")
-    except Exception as e:
-        logger.error(f"❌ Failed to set default command menu: {e}")
-
-    # Set the existing admin menu for admins; owner-only add-on commands
-    # are exposed only to OWNER_ID, matching their authorization checks.
-    for admin_id in admin_ids:
+    # On normal startup, refresh the default menu as well. When an admin is
+    # promoted or removed at runtime, refresh only that user's chat scope.
+    if chat_id is None:
         try:
+            bot.set_my_commands(user_commands, scope=types.BotCommandScopeDefault())
+            logger.info("✅ Command menu set for all users.")
+        except Exception as e:
+            logger.error(f"❌ Failed to set default command menu: {e}")
+
+    target_admin_ids = [chat_id] if chat_id is not None else sorted(admin_ids)
+    for admin_id in target_admin_ids:
+        scope = types.BotCommandScopeChat(chat_id=admin_id)
+        try:
+            if chat_id is not None and admin_id not in admin_ids:
+                # Telegram keeps chat-scoped commands until explicitly deleted.
+                # Removing an admin must restore the normal default command list.
+                bot.delete_my_commands(scope=scope)
+                logger.info(f"✅ Removed extended command menu for former admin {admin_id}.")
+                continue
             commands_for_chat = user_commands + admin_extra_commands
             if admin_id == OWNER_ID:
                 commands_for_chat += owner_extra_commands
-            bot.set_my_commands(
-                commands_for_chat,
-                scope=types.BotCommandScopeChat(chat_id=admin_id)
-            )
+            bot.set_my_commands(commands_for_chat, scope=scope)
             logger.info(f"✅ Extended command menu set for admin {admin_id}.")
         except Exception as e:
-            logger.error(f"❌ Failed to set admin command menu for {admin_id}: {e}")
+            logger.error(f"❌ Failed to refresh command menu for chat {admin_id}: {e}")
 
 
 @bot.message_handler(func=lambda message: _restore_small_caps(message.text) in BUTTON_TEXT_TO_LOGIC)
@@ -4456,6 +4461,7 @@ def process_add_admin_id(message):
         if new_admin_id == OWNER_ID: bot.reply_to(message, "⚠️ Owner is already Owner."); return
         if new_admin_id in admin_ids: bot.reply_to(message, f"⚠️ User `{new_admin_id}` is already an Admin.", parse_mode='Markdown'); return
         add_admin_db(new_admin_id)
+        setup_command_menu(chat_id=new_admin_id)
         bot.reply_to(message, f"✅ User `{new_admin_id}` promoted to Admin.", parse_mode='Markdown')
         try: bot.send_message(new_admin_id, "🎉 Congrats! You are now an Admin.")
         except Exception: pass
@@ -4479,6 +4485,7 @@ def process_remove_admin_id(message):
         if admin_id_remove == OWNER_ID: bot.reply_to(message, "⚠️ Cannot remove Owner."); return
         if admin_id_remove not in admin_ids: bot.reply_to(message, f"⚠️ User `{admin_id_remove}` is not an Admin.", parse_mode='Markdown'); return
         if remove_admin_db(admin_id_remove):
+            setup_command_menu(chat_id=admin_id_remove)
             bot.reply_to(message, f"✅ Admin `{admin_id_remove}` removed.", parse_mode='Markdown')
             try: bot.send_message(admin_id_remove, "ℹ️ You are no longer an Admin.")
             except Exception: pass
