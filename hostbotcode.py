@@ -1931,6 +1931,10 @@ def _dashboard_text(user_id):
 
 
 def _show_dashboard_section(call, section):
+    user_id = call.from_user.id
+    if user_id not in admin_ids:
+        bot.answer_callback_query(call.id, 'Admin permissions required.', show_alert=True)
+        return
     pages = {
         "users": ("👥 *Users & Access*\\nManage users, account access and restrictions.",
                   [("👥 User Management", "user_management"), ("🧾 Pending User Approvals", "dash_userqueue")]),
@@ -3492,7 +3496,7 @@ def handle_callbacks(call):
         elif data == 'dash_home':
             admin_required_callback(call, lambda c: (c.bot.answer_callback_query(c.id), c.bot.edit_message_text(_dashboard_text(c.from_user.id), c.message.chat.id, c.message.message_id, reply_markup=create_admin_dashboard(c.from_user.id), parse_mode='Markdown')))
         elif data in {'dash_users','dash_projects','dash_operations','dash_finance','dash_analytics','dash_security','dash_advanced'}:
-            admin_required_callback(call, lambda c: _show_dashboard_section(c, data[5:]))
+            admin_required_callback(call, lambda c, section=data[5:]: _show_dashboard_section(c, section))
         elif data == 'dash_userqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /userqueue to review pending user access."))
         elif data == 'dash_projectqueue': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /projectqueue to review saved project approvals."))
         elif data == 'dash_payments': owner_required_callback(call, lambda c: bot.send_message(c.message.chat.id, "Use /payments to review manual payment requests."))
