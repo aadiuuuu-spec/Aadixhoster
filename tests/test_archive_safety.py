@@ -45,6 +45,16 @@ class SafeZipExtractionTests(unittest.TestCase):
                 with self.assertRaises(zipfile.BadZipFile):
                     safe_extract_zip(archive, root)
 
+    def test_flattens_a_single_wrapping_project_folder(self):
+        from archive_safety import flatten_single_root_directory
+        stream = self._archive([("my-project/main.py", "print('ok')")])
+        with tempfile.TemporaryDirectory() as root:
+            with zipfile.ZipFile(stream) as archive:
+                safe_extract_zip(archive, root)
+            self.assertTrue(flatten_single_root_directory(root))
+            self.assertTrue(os.path.isfile(os.path.join(root, "main.py")))
+            self.assertFalse(os.path.exists(os.path.join(root, "my-project")))
+
     def test_rejects_too_many_files(self):
         from archive_safety import MAX_FILES
         stream = self._archive([("f%d.txt" % i, "") for i in range(MAX_FILES + 1)])
