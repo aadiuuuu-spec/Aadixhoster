@@ -712,6 +712,9 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
                     continue
                 full = os.path.join(root, filename)
                 try:
+                    if os.path.islink(full):
+                        skipped += 1
+                        continue
                     size = os.path.getsize(full)
                     if size > 2 * 1024 * 1024 or total_bytes + size > 12 * 1024 * 1024:
                         skipped += 1
@@ -774,7 +777,7 @@ def register_addons(bot, owner_id, database_path, data_dir, logger, subscription
             bot.reply_to(message, "Approved project not found.")
             return
         project_path = os.path.abspath(os.path.join(upload_dir, str(uid), project_name))
-        if os.path.commonpath([os.path.abspath(upload_dir), project_path]) != os.path.abspath(upload_dir) or not os.path.isdir(project_path):
+        if os.path.islink(project_path) or os.path.commonpath([os.path.abspath(upload_dir), project_path]) != os.path.abspath(upload_dir) or not os.path.isdir(project_path):
             bot.reply_to(message, "Project directory not found or invalid.")
             return
         bot.reply_to(message, "🔎 Scanning project files (read-only; no code will be executed)…")
