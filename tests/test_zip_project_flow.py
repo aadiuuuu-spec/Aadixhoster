@@ -45,5 +45,22 @@ class ZipProjectFlowTests(unittest.TestCase):
         ), "ZIP dependencies must not be installed in the temporary extraction folder")
 
 
+    def test_zip_approval_uses_fixed_filename_and_validates_before_scanning(self):
+        node = function_node("_queue_zip_for_approval")
+        source = ast.get_source_segment(SOURCE, node)
+        self.assertIn('os.path.join(temp_dir, "upload.zip")', source)
+        self.assertNotIn("os.path.join(temp_dir, file_name_zip)", source)
+        self.assertLess(source.index("safe_extract_zip"), source.index("scan_zip_security"))
+
+    def test_zip_main_file_is_resolved_inside_project(self):
+        node = function_node("process_zip_file")
+        names = {
+            child.func.id for child in ast.walk(node)
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+        }
+        self.assertIn("safe_relative_file", names)
+        self.assertIn("get_user_file_path", names)
+
+
 if __name__ == "__main__":
     unittest.main()
