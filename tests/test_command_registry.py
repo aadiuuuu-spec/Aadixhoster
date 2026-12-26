@@ -47,14 +47,14 @@ def _menu_commands():
 
 
 class CommandRegistryTests(unittest.TestCase):
-    def test_every_registered_slash_command_is_discoverable():
+    def test_every_registered_slash_command_is_discoverable(self):
         handlers = _command_handlers()
         menus = _menu_commands()
         exposed = set(menus.get("user_commands", [])) | set(menus.get("admin_extra_commands", [])) | set(menus.get("owner_extra_commands", []))
         assert handlers <= exposed, f"Commands missing from Telegram menu: {sorted(handlers - exposed)}"
 
 
-    def test_admin_command_menu_refreshes_after_role_changes():
+    def test_admin_command_menu_refreshes_after_role_changes(self):
         assert "def setup_command_menu(chat_id=None):" in MAIN
         assert "target_admin_ids = [chat_id] if chat_id is not None else sorted(admin_ids)" in MAIN
         assert "bot.delete_my_commands(scope=scope)" in MAIN
@@ -62,7 +62,7 @@ class CommandRegistryTests(unittest.TestCase):
         assert "setup_command_menu(chat_id=admin_id_remove)" in MAIN
 
 
-    def test_menu_scopes_stay_within_telegram_limit_and_have_no_duplicates():
+    def test_menu_scopes_stay_within_telegram_limit_and_have_no_duplicates(self):
         menus = _menu_commands()
         user = menus.get("user_commands", [])
         admin = user + menus.get("admin_extra_commands", [])
@@ -73,14 +73,14 @@ class CommandRegistryTests(unittest.TestCase):
 
 
 
-    def test_start_welcome_uses_current_repo_banner_and_text_fallback():
+    def test_start_welcome_uses_current_repo_banner_and_text_fallback(self):
         assert "raw.githubusercontent.com/aadiuuuu-spec/Aadixhoster/main/" in MAIN
         assert "bot.send_photo(chat_id, photo_file_id" in MAIN
         assert "bot.send_message(chat_id, welcome_msg" in MAIN
         assert "Pending owner review" in MAIN
 
 
-    def test_start_referral_payload_is_processed_once():
+    def test_start_referral_payload_is_processed_once(self):
         tree = ast.parse(MAIN)
         start = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "command_send_welcome")
         welcome = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_logic_send_welcome")
@@ -88,7 +88,7 @@ class CommandRegistryTests(unittest.TestCase):
         assert "process_referral_start" in ast.get_source_segment(MAIN, welcome)
 
 
-    def test_reply_keyboard_labels_have_registered_actions():
+    def test_reply_keyboard_labels_have_registered_actions(self):
         tree = ast.parse(MAIN)
         layouts = {}
         mapping = set()
