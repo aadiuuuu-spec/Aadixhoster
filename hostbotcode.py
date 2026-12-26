@@ -1521,6 +1521,10 @@ def set_user_access_status(user_id, status, reason="", reviewed_by=None):
                 ON CONFLICT(user_id) DO UPDATE SET status=excluded.status,
                 reason=excluded.reason,reviewed_at=excluded.reviewed_at,reviewed_by=excluded.reviewed_by""",
                 (int(user_id), status, (reason or "")[:300], stamp, stamp, reviewed_by))
+            if status == "rejected":
+                conn.execute("""UPDATE project_access_approvals
+                    SET status='pending',reason='User access rejected; project review required',
+                    reviewed_at=NULL,reviewed_by=NULL WHERE user_id=?""", (int(user_id),))
             conn.commit()
         finally:
             conn.close()
@@ -5130,6 +5134,12 @@ def process_reject_file(call):
     project_name = data_parts[3]
     set_project_access_status(user_id, project_name, "rejected",
                               "Rejected by owner", OWNER_ID)
+    running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
+    if running_info:
+        try:
+            kill_process_tree(running_info)
+        except Exception:
+            logger.exception("Could not stop rejected project %s/%s", user_id, project_name)
     if user_id in pending_script_files and project_name in pending_script_files[user_id]:
         entry = pending_script_files[user_id][project_name]
         file_path = entry.get('path', '')
@@ -5192,6 +5202,12 @@ def process_reject_zip(call):
     project_name = data_parts[3]
     set_project_access_status(user_id, project_name, "rejected",
                               "Rejected by owner", OWNER_ID)
+    running_info = bot_scripts.pop("%s_%s" % (user_id, project_name), None)
+    if running_info:
+        try:
+            kill_process_tree(running_info)
+        except Exception:
+            logger.exception("Could not stop rejected ZIP project %s/%s", user_id, project_name)
     if user_id in pending_zip_files and project_name in pending_zip_files[user_id]:
         del pending_zip_files[user_id][project_name]
         if not pending_zip_files[user_id]: del pending_zip_files[user_id]
