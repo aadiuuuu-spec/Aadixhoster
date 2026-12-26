@@ -113,3 +113,32 @@ class CommandRegistryTests(unittest.TestCase):
             source = (ROOT / filename).read_text(encoding="utf-8")
             assert r"\\n" not in source, f"{filename} contains a literal \\n sequence"
 
+    def test_project_control_callbacks_use_compact_tokens(self):
+        tree = ast.parse(MAIN)
+        functions = {
+            node.name: ast.get_source_segment(MAIN, node)
+            for node in tree.body if isinstance(node, ast.FunctionDef)
+        }
+        controls = functions["create_control_buttons"]
+        self.assertIn("_project_callback_token", controls)
+        for prefix in ("startp_", "stopp_", "restartp_", "deletep_", "logsp_", "changemainp_"):
+            self.assertIn(prefix, controls)
+        self.assertIn('hexdigest()[:20]', functions["_project_callback_token"])
+        self.assertIn('data.startswith(\'restartp_\')', functions["handle_callbacks"])
+
+    def test_project_lists_and_review_buttons_use_compact_tokens(self):
+        tree = ast.parse(MAIN)
+        functions = {
+            node.name: ast.get_source_segment(MAIN, node)
+            for node in tree.body if isinstance(node, ast.FunctionDef)
+        }
+        for name in ("_logic_check_files", "check_files_callback",
+                     "_show_user_files_admin", "_show_user_files_admin_inline"):
+            self.assertIn("_project_callback_token", functions[name], name)
+        for name in ("_finalize_upload", "_queue_zip_for_approval", "_show_pending_user_files"):
+            self.assertIn("_pending_upload_callback_data", functions[name], name)
+        self.assertIn("pending_project_callback_map[token]", functions["projectqueue_cmd"])
+        for name in ("process_approve_file", "process_reject_file",
+                     "process_approve_zip", "process_reject_zip"):
+            self.assertIn("_resolve_pending_upload_callback", functions[name], name)
+
