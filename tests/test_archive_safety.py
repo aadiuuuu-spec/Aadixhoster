@@ -41,13 +41,13 @@ class SafeZipExtractionTests(unittest.TestCase):
                         safe_extract_zip(archive, root)
 
     def test_rejects_duplicate_entries(self):
-        stream = self._archive([("same.txt", "one"), ("same.txt", "two")])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            stream = self._archive([("same.txt", "one"), ("same.txt", "two")])
         with tempfile.TemporaryDirectory() as root:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", UserWarning)
-                with zipfile.ZipFile(stream) as archive:
-                    with self.assertRaises(zipfile.BadZipFile):
-                        safe_extract_zip(archive, root)
+            with zipfile.ZipFile(stream) as archive:
+                with self.assertRaises(zipfile.BadZipFile):
+                    safe_extract_zip(archive, root)
 
     def test_flattens_a_single_wrapping_project_folder(self):
         from archive_safety import flatten_single_root_directory
