@@ -808,7 +808,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             tickets=db.execute("SELECT COUNT(*) FROM tickets WHERE status='open'").fetchone()[0]
             plans=db.execute("SELECT plan,COUNT(*) FROM host_plan_assignments GROUP BY plan").fetchall()
         running=sum(1 for info in bot_scripts.values() if info.get("process") and info["process"].poll() is None)
-        body=("📊 ADMIN ANALYTICS · LAST 30 DAYS\\n\\nUsers: %s\\nNew users: %s\\nProjects: %s\\nPending uploads: %s\\nActive subscriptions: %s\\nRunning projects: %s\\nPending payments: %s\\nOpen tickets: %s\\nPlan distribution: %s"%
+        body=("📊 ADMIN ANALYTICS · LAST 30 DAYS\n\nUsers: %s\nNew users: %s\nProjects: %s\nPending uploads: %s\nActive subscriptions: %s\nRunning projects: %s\nPending payments: %s\nOpen tickets: %s\nPlan distribution: %s"%
               (users,new_users,projects,pending,subs,running,payments,tickets,", ".join("%s:%s"%(r[0],r[1]) for r in plans) or "none"))
         markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔄 Refresh",callback_data="dash_analyticsx"),types.InlineKeyboardButton("🏠 Home",callback_data="dash_home"))
         _dash_render(call,body,markup)
@@ -818,7 +818,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         vm=psutil.virtual_memory(); disk=psutil.disk_usage(upload_dir or os.getcwd())
         cpu=psutil.cpu_percent(interval=0.2)
         running=sum(1 for info in bot_scripts.values() if info.get("process") and info["process"].poll() is None)
-        body=("🖥 HOST RESOURCE MONITOR\\n\\nCPU: %.1f%%\\nRAM: %.1f%% (%s / %s MB)\\nDisk: %.1f%% · %.2f GB free\\nRunning projects: %s\\nThreads: %s\\nBot PID: %s"%
+        body=("🖥 HOST RESOURCE MONITOR\n\nCPU: %.1f%%\nRAM: %.1f%% (%s / %s MB)\nDisk: %.1f%% · %.2f GB free\nRunning projects: %s\nThreads: %s\nBot PID: %s"%
               (cpu,vm.percent,int(vm.used/1048576),int(vm.total/1048576),disk.percent,disk.free/1073741824,running,threading.active_count(),os.getpid()))
         markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔄 Refresh",callback_data="dash_monitorx"),types.InlineKeyboardButton("🏠 Home",callback_data="dash_home"))
         _dash_render(call,body,markup)
@@ -840,12 +840,12 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         checks.append("Upload directory: %s"%("OK" if upload_dir and os.path.isdir(upload_dir) else "MISSING"))
         checks.append("cloudflared: %s"%(cloudflared or "not installed"))
         markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔄 Recheck",callback_data="dash_diagnostics"),types.InlineKeyboardButton("🏠 Home",callback_data="dash_home"))
-        _dash_render(call,"🩺 SYSTEM DIAGNOSTICS\\n\\n"+"\\n".join(checks),markup)
+        _dash_render(call,"🩺 SYSTEM DIAGNOSTICS\n\n"+"\n".join(checks),markup)
 
     def dashboard_disk(call):
         if not _dash_owner(call): return
         usage=psutil.disk_usage(upload_dir or os.getcwd())
-        _dash_render(call,"💽 STORAGE\\n\\nPath: %s\\nTotal: %.2f GB\\nUsed: %.2f GB (%.1f%%)\\nFree: %.2f GB"%(upload_dir or os.getcwd(),usage.total/1073741824,usage.used/1073741824,usage.percent,usage.free/1073741824),
+        _dash_render(call,"💽 STORAGE\n\nPath: %s\nTotal: %.2f GB\nUsed: %.2f GB (%.1f%%)\nFree: %.2f GB"%(upload_dir or os.getcwd(),usage.total/1073741824,usage.used/1073741824,usage.percent,usage.free/1073741824),
                      types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🏠 Home",callback_data="dash_home")))
 
     def dashboard_revenue(call):
@@ -857,7 +857,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             wallet_out=db.execute("SELECT COALESCE(SUM(-amount),0) FROM wallet_ledger WHERE amount<0").fetchone()[0]
             referrals=db.execute("SELECT COUNT(*) FROM referrals").fetchone()[0]
             coupon_uses=db.execute("SELECT COUNT(*) FROM coupon_uses").fetchone()[0]
-        body=("💰 REVENUE & WALLET SUMMARY\\n\\nApproved payments: %s · %.2f\\nPending payments: %s · %.2f\\nWallet credits: %.2f\\nWallet debits: %.2f\\nReferrals: %s\\nCoupon redemptions: %s"%
+        body=("💰 REVENUE & WALLET SUMMARY\n\nApproved payments: %s · %.2f\nPending payments: %s · %.2f\nWallet credits: %.2f\nWallet debits: %.2f\nReferrals: %s\nCoupon redemptions: %s"%
               (approved[0],approved[1],pending[0],pending[1],wallet_in,wallet_out,referrals,coupon_uses))
         _dash_render(call,body,types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🏠 Home",callback_data="dash_home")))
 
@@ -869,7 +869,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         for key,enabled in rows:
             markup.add(types.InlineKeyboardButton("%s %s"%( "🟢" if enabled else "🔴",key.replace("_"," ").title()),callback_data="adv_flag_"+key))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        _dash_render(call,"🧩 FEATURE FLAGS\\nTap a feature to switch it on/off. Turning a feature off blocks its related command where the feature gate is implemented.",markup)
+        _dash_render(call,"🧩 FEATURE FLAGS\nTap a feature to switch it on/off. Turning a feature off blocks its related command where the feature gate is implemented.",markup)
 
     def dashboard_feature_toggle(call):
         if not _dash_owner(call): return
@@ -893,7 +893,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         for name,info in THEMES.items():
             markup.add(types.InlineKeyboardButton("%s %s%s"%(info["icon"],name.title()," ✓" if name==current else ""),callback_data="adv_theme_"+name))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        _dash_render(call,"🎨 GLOBAL DASHBOARD THEME\\nCurrent theme: %s\\nThis changes the global theme used by add-on panels; user preferences can still override personal add-on responses."%current.title(),markup)
+        _dash_render(call,"🎨 GLOBAL DASHBOARD THEME\nCurrent theme: %s\nThis changes the global theme used by add-on panels; user preferences can still override personal add-on responses."%current.title(),markup)
 
     def dashboard_theme_set(call):
         if not _dash_owner(call): return
@@ -915,12 +915,12 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             lines.append("%s · %s days · %s tunnel(s) · assigned %s"%(meta["label"],meta["days"] if meta["days"] is not None else "lifetime",meta["tunnels"],counts.get(name,0)))
         markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("➕ Assign / Change User Plan",callback_data="adv_plan_assign"),
                                                 types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        _dash_render(call,"\\n".join(lines),markup)
+        _dash_render(call,"\n".join(lines),markup)
 
     def dashboard_plan_assign(call):
         if not _dash_owner(call): return
         bot.answer_callback_query(call.id)
-        prompt=bot.send_message(call.message.chat.id,"Send: USER_ID PLAN [DAYS]\\nPlans: free, starter, basic, pro, enterprise, lifetime\\nExample: 123456789 pro 30\\n/cancel to abort.")
+        prompt=bot.send_message(call.message.chat.id,"Send: USER_ID PLAN [DAYS]\nPlans: free, starter, basic, pro, enterprise, lifetime\nExample: 123456789 pro 30\n/cancel to abort.")
         def receive(message):
             raw=(message.text or "").strip()
             if raw.lower()=="/cancel": bot.reply_to(message,"Plan change cancelled."); return
@@ -961,7 +961,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             if row[5] in ("running","active"):
                 markup.add(types.InlineKeyboardButton("⏹ Stop %s/%s"%(row[1],row[2])[:55],callback_data="adv_tunnel_stop_%s"%row[0]))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        body="🌐 CLOUDFLARE QUICK TUNNELS\\n\\n"+("\\n\\n".join("#%s · user %s · %s:%s · %s\\n%s"%(r[0],r[1],r[2],r[3],r[5],r[4] or "No URL") for r in rows) or "No tunnel records.")
+        body="🌐 CLOUDFLARE QUICK TUNNELS\n\n"+("\n\n".join("#%s · user %s · %s:%s · %s\n%s"%(r[0],r[1],r[2],r[3],r[5],r[4] or "No URL") for r in rows) or "No tunnel records.")
         _dash_render(call,body,markup)
 
     def dashboard_tunnel_stop(call):
@@ -985,7 +985,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
         for row in rows:
             markup.add(types.InlineKeyboardButton("✏️ Edit "+row[0],callback_data="adv_template_"+row[0]))
         markup.add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        body="📝 MESSAGE TEMPLATES\\n\\n"+("\\n\\n".join("%s: %s"%(r[0],r[1][:180]) for r in rows) or "No custom templates stored; built-in defaults are active.")
+        body="📝 MESSAGE TEMPLATES\n\n"+("\n\n".join("%s: %s"%(r[0],r[1][:180]) for r in rows) or "No custom templates stored; built-in defaults are active.")
         _dash_render(call,body,markup)
 
     def dashboard_template_edit(call):
@@ -1012,7 +1012,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             closed=db.execute("SELECT COUNT(*) FROM tickets WHERE status='closed' AND updated_at<?",(cutoff,)).fetchone()[0]
         markup=types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⚠️ Confirm Cleanup",callback_data="adv_janitor_run"),
                                                 types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home"))
-        _dash_render(call,"🧹 DATABASE CLEANUP PREVIEW\\n\\nOld audit entries: %s\\nExpired coupons: %s\\nOld closed tickets: %s\\n\\nOnly these records older than 90 days / expired coupons will be removed. Review before confirming."%(old_audit,expired,closed),markup)
+        _dash_render(call,"🧹 DATABASE CLEANUP PREVIEW\n\nOld audit entries: %s\nExpired coupons: %s\nOld closed tickets: %s\n\nOnly these records older than 90 days / expired coupons will be removed. Review before confirming."%(old_audit,expired,closed),markup)
 
     def dashboard_janitor_run(call):
         if not _dash_owner(call): return
@@ -1022,7 +1022,7 @@ def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
             c=db.execute("DELETE FROM coupons WHERE expires_at IS NOT NULL AND expires_at<?",(datetime.now().isoformat(),)).rowcount
             t=db.execute("DELETE FROM tickets WHERE status='closed' AND updated_at<?",(cutoff,)).rowcount
         audit(owner_id,"janitor_run","audit=%s; coupons=%s; tickets=%s"%(a,c,t))
-        _dash_render(call,"✅ CLEANUP COMPLETED\\n\\nAudit entries removed: %s\\nExpired coupons removed: %s\\nOld closed tickets removed: %s"%(a,c,t),
+        _dash_render(call,"✅ CLEANUP COMPLETED\n\nAudit entries removed: %s\nExpired coupons removed: %s\nOld closed tickets removed: %s"%(a,c,t),
                      types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🏠 Dashboard Home",callback_data="dash_home")))
 
     def dashboard_advanced_routes():
