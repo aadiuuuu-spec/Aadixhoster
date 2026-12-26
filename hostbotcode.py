@@ -2468,38 +2468,9 @@ def process_zip_file(file_content, file_name_zip, user_id, user_folder, message,
         extracted_items = [f for f in os.listdir(temp_dir) if f != "upload.zip"]
         py_files = [f for f in extracted_items if f.endswith('.py')]
         js_files = [f for f in extracted_items if f.endswith('.js')]
-        req_file = 'requirements.txt' if 'requirements.txt' in extracted_items else None
-        pkg_json = 'package.json' if 'package.json' in extracted_items else None
-
-        if req_file:
-            req_path = os.path.join(temp_dir, req_file)
-            bot.send_message(user_id, f"🔄 Installing Python deps from `{req_file}`...", parse_mode='Markdown')
-            try:
-                dep_result = _pip_install_requirements(req_path)
-                if dep_result.returncode != 0:
-                    raise subprocess.CalledProcessError(
-                        dep_result.returncode, dep_result.args,
-                        output=dep_result.stdout, stderr=dep_result.stderr
-                    )
-                bot.send_message(user_id, f"✅ Python deps from `{req_file}` installed.", parse_mode='Markdown')
-            except subprocess.CalledProcessError as e:
-                bot.send_message(user_id, f"❌ Failed to install Python deps.\n```\n{(e.stderr or e.stdout)[:2000]}\n```", parse_mode='Markdown'); return
-            except Exception as e:
-                bot.send_message(user_id, f"❌ Error installing Python deps: {e}"); return
-
-        if pkg_json:
-            bot.send_message(user_id, f"🔄 Installing Node deps from `{pkg_json}`...", parse_mode='Markdown')
-            try:
-                subprocess.run(['npm', 'install'], capture_output=True, text=True,
-                               check=True, cwd=temp_dir, encoding='utf-8',
-                               env=get_clean_env())
-                bot.send_message(user_id, f"✅ Node deps from `{pkg_json}` installed.", parse_mode='Markdown')
-            except FileNotFoundError:
-                bot.send_message(user_id, "❌ `npm` not found.", parse_mode='Markdown'); return
-            except subprocess.CalledProcessError as e:
-                bot.send_message(user_id, f"❌ Failed Node deps.\n```\n{(e.stderr or e.stdout)[:2000]}\n```", parse_mode='Markdown'); return
-            except Exception as e:
-                bot.send_message(user_id, f"❌ Error installing Node deps: {e}"); return
+        # Dependency installation is performed by run_script/run_js_script after
+        # files are moved into the final project directory. This keeps installs
+        # inside the project's own environment and avoids installing twice.
 
         # Determine main script
         if main_file_override:
