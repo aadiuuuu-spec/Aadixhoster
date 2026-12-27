@@ -3795,9 +3795,17 @@ def handle_callbacks(call):
         elif data in {'dash_analyticsx','dash_monitorx','dash_diagnostics','dash_disk','dash_revenue','dash_features','dash_theme','dash_plans','dash_tunnels','dash_templates','dash_janitor'}:
             owner_required_callback(call, lambda c, key=data: ADVANCED_HANDLERS.get("dashboard_routes", {}).get(key, lambda x: bot.answer_callback_query(x.id, "Dashboard action unavailable.", show_alert=True))(c))
         elif data.startswith('addon_'):
-            owner_required_callback(call, lambda c: ADDON_HANDLERS.get("dashboard_dispatch", lambda x: False)(c))
+            def _dispatch_addon(c):
+                handled = ADDON_HANDLERS.get("dashboard_dispatch", lambda x: False)(c)
+                if handled is False:
+                    bot.answer_callback_query(c.id, "This dashboard action is unavailable. Refresh the panel and try again.", show_alert=True)
+            owner_required_callback(call, _dispatch_addon)
         elif data.startswith('adv_'):
-            owner_required_callback(call, lambda c: ADVANCED_HANDLERS.get("dashboard_dispatch", lambda x: False)(c))
+            def _dispatch_advanced(c):
+                handled = ADVANCED_HANDLERS.get("dashboard_dispatch", lambda x: False)(c)
+                if handled is False:
+                    bot.answer_callback_query(c.id, "This dashboard action is unavailable. Refresh the panel and try again.", show_alert=True)
+            owner_required_callback(call, _dispatch_advanced)
         elif data == 'admin_panel': admin_required_callback(call, admin_panel_callback)
         elif data == 'add_admin': owner_required_callback(call, add_admin_init_callback)
         elif data == 'remove_admin': owner_required_callback(call, remove_admin_init_callback)
@@ -3838,9 +3846,23 @@ def handle_callbacks(call):
             bot.answer_callback_query(call.id, "Unknown action.")
             logger.warning(f"Unhandled callback: {data} from {user_id}")
     except Exception as e:
-        logger.error(f"Error handling callback '{data}' for {user_id}: {e}", exc_info=True)
-        try: bot.answer_callback_query(call.id, "Error processing request.", show_alert=True)
-        except Exception: pass
+        # Keep the Telegram alert useful without exposing exception details or secrets.
+        # The reference ID ties the user's screenshot to the full server traceback.
+        error_ref = hashlib.sha256(
+            ("%s:%s:%s" % (call.id, user_id, time.time_ns())).encode("utf-8")
+        ).hexdigest()[:10].upper()
+        logger.exception(
+            "Callback failed ref=%s user=%s data=%r error_type=%s",
+            error_ref, user_id, data, type(e).__name__
+        )
+        try:
+            bot.answer_callback_query(
+                call.id,
+                "Request failed. Reference: %s. Please retry; if it repeats, send this reference to the owner." % error_ref,
+                show_alert=True
+            )
+        except Exception:
+            logger.debug("Callback alert could not be delivered for ref=%s", error_ref, exc_info=True)
 
 def admin_required_callback(call, func_to_run):
     if call.from_user.id not in admin_ids:
