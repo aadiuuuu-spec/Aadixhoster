@@ -3818,25 +3818,25 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
             except Exception: pass
 
 def github_hosting_callback(call):
-    """Show GitHub Hosting without pretending an isolated runner exists."""
+    """Show the currently available public-repository import workflow."""
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
-        _inline_button("🚀 Host GitHub Repo", callback_data="github_hosting_deploy"),
-        _inline_button("🔗 Connect GitHub", callback_data="github_hosting_connect")
+        _inline_button("🚀 Import Public Repo", callback_data="github_hosting_deploy"),
+        _inline_button("🔗 GitHub Connection", callback_data="github_hosting_connect")
     )
     markup.row(
-        _inline_button("📦 My Deployments", callback_data="github_hosting_list"),
+        _inline_button("📦 My Projects", callback_data="github_hosting_list"),
         _inline_button("🔙 Main Menu", callback_data="back_to_main")
     )
     body = (
         "🐙 <b>GITHUB HOSTING</b>\n\n"
-        "Deploy a project directly from a GitHub repository — without asking users to upload a ZIP.\n\n"
-        "<b>Current status:</b> Setup required\n"
-        "• GitHub OAuth/App connection: not configured\n"
-        "• Isolated build/runtime: not configured\n"
-        "• Existing ZIP and file hosting: unchanged\n\n"
-        "<i>GitHub source code will not be cloned or executed until a properly isolated runner is connected. "
-        "This protects the host service and other users' projects.</i>"
+        "Import a public GitHub repository without manually uploading a ZIP.\n\n"
+        "<b>Available:</b> Public repo URL import, archive validation, security scan and owner approval.\n"
+        "• Private repositories: GitHub OAuth not configured\n"
+        "• Import size limit: 20 MB\n"
+        "• Existing ZIP/file hosting: unchanged\n\n"
+        "<i>Imported code follows the same approval and runtime path as existing ZIP uploads. "
+        "A source scan is best-effort and is not a sandbox.</i>"
     )
     try:
         bot.answer_callback_query(call.id)
@@ -3848,27 +3848,150 @@ def github_hosting_callback(call):
 
 
 def github_hosting_connect_callback(call):
-    bot.answer_callback_query(
-        call.id,
-        "GitHub App/OAuth credentials are not configured yet. Never send a token in Telegram.",
-        show_alert=True
+    bot.answer_callback_query(call.id)
+    bot.send_message(
+        call.message.chat.id,
+        "🔗 <b>GitHub connection</b>\n\n"
+        "Public repositories can be imported by URL without a token. "
+        "Private repositories require GitHub App/OAuth, which is not configured. "
+        "Never send a GitHub token in Telegram.",
+        parse_mode="HTML"
     )
 
 
 def github_hosting_deploy_callback(call):
-    bot.answer_callback_query(
-        call.id,
-        "Deployment is not enabled yet: an isolated build/runtime must be configured first. No code was executed.",
-        show_alert=True
+    user_id = call.from_user.id
+    if is_user_banned(user_id):
+        bot.answer_callback_query(call.id, "You are banned.", show_alert=True)
+        return
+    if bot_locked and user_id not in admin_ids:
+        bot.answer_callback_query(call.id, "Hosting is temporarily locked.", show_alert=True)
+        return
+    if get_user_access_status(user_id) != "approved":
+        bot.answer_callback_query(call.id, "Your account is awaiting owner approval.", show_alert=True)
+        return
+    if get_user_file_count(user_id) >= get_user_file_limit(user_id):
+        bot.answer_callback_query(call.id, "Your project limit has been reached.", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    prompt = bot.send_message(
+        call.message.chat.id,
+        "🚀 <b>Import a public GitHub repository</b>\n\n"
+        "Send its URL, for example:\n<code>https://github.com/owner/repository</code>\n\n"
+        "Default branch will be imported and sent through the existing ZIP review workflow. "
+        "Private repositories are not supported yet. Send /cancel to stop.",
+        parse_mode="HTML"
     )
+    bot.register_next_step_handler(prompt, process_github_repo_url)
+
+
+def process_github_repo_url(message):
+    user_id = message.from_user.id
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        bot.reply_to(message, "❎ GitHub import cancelled.")
+        return
+    if is_user_banned(user_id) or (bot_locked and user_id not in admin_ids):
+        bot.reply_to(message, "🚫 Hosting is unavailable for this account.")
+        return
+    if not check_force_join(message):
+        return
+    if get_user_access_status(user_id) != "approved":
+        bot.reply_to(message, "⏳ Your account must be approved before importing a repository.")
+        return
+    if get_user_file_count(user_id) >= get_user_file_limit(user_id):
+        bot.reply_to(message, "❌ Your project limit has been reached.")
+        return
+
+    match = re.fullmatch(
+        r"(?:https?://)?(?:www\\.)?github\\.com/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})/?",
+        raw, re.IGNORECASE
+    )
+    if not match:
+        bot.reply_to(message, "❌ Invalid GitHub repository URL. Send a public repository URL or /cancel.")
+        return
+    owner, repo = match.group(1), match.group(2)
+    repo = repo[:-4] if repo.lower().endswith(".git") else repo
+    if repo in ("", ".", "..") or owner in (".", ".."):
+        bot.reply_to(message, "❌ Invalid repository name.")
+        return
+    project_name = re.sub(r"[^A-Za-z0-9_-]+", "_", repo)[:48].strip("_") or "github_project"
+    if any(row[0].lower() == project_name.lower() for row in user_files.get(user_id, [])):
+        bot.reply_to(message, "❌ A project with this name already exists.")
+        return
+    if project_name in pending_zip_files.get(user_id, {}) or project_name in pending_script_files.get(user_id, {}):
+        bot.reply_to(message, "❌ This project is already waiting for review.")
+        return
+
+    status = bot.send_message(message.chat.id, "⏳ Checking the public repository and downloading its source…")
+    try:
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "Aadixhoster-GitHub-Importer"}
+        meta = requests.get(f"https://api.github.com/repos/{owner}/{repo}", headers=headers, timeout=(8, 15))
+        if meta.status_code == 404:
+            bot.edit_message_text("❌ Repository not found or private. Only public repositories are supported.", message.chat.id, status.message_id)
+            return
+        meta.raise_for_status()
+        details = meta.json()
+        if details.get("private"):
+            bot.edit_message_text("🔒 Private repositories need GitHub OAuth, which is not configured.", message.chat.id, status.message_id)
+            return
+        branch = details.get("default_branch")
+        if not branch:
+            bot.edit_message_text("❌ Could not determine the default branch.", message.chat.id, status.message_id)
+            return
+        archive_url = f"https://api.github.com/repos/{owner}/{repo}/zipball/{requests.utils.quote(branch, safe='')}"
+        response = requests.get(archive_url, headers=headers, timeout=(10, 45), stream=True)
+        response.raise_for_status()
+        max_bytes = 20 * 1024 * 1024
+        declared = response.headers.get("Content-Length")
+        if declared and int(declared) > max_bytes:
+            response.close()
+            bot.edit_message_text("❌ Repository archive exceeds the 20 MB import limit.", message.chat.id, status.message_id)
+            return
+        chunks, total = [], 0
+        for chunk in response.iter_content(chunk_size=64 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                response.close()
+                bot.edit_message_text("❌ Repository archive exceeds the 20 MB import limit.", message.chat.id, status.message_id)
+                return
+            chunks.append(chunk)
+        archive_bytes = b"".join(chunks)
+        if not archive_bytes.startswith(b"PK\\x03\\x04"):
+            bot.edit_message_text("❌ GitHub did not return a valid ZIP archive.", message.chat.id, status.message_id)
+            return
+        _queue_zip_for_approval(archive_bytes, f"{project_name}.zip", user_id, project_name, None, message)
+        bot.edit_message_text(
+            f"✅ <b>{html.escape(owner + '/' + repo)}</b> imported from branch "
+            f"<code>{html.escape(branch)}</code>.\n\n"
+            "The archive has entered the existing security scan and owner approval workflow. "
+            "It will not start before approval.",
+            message.chat.id, status.message_id, parse_mode="HTML"
+        )
+    except requests.RequestException as exc:
+        logger.warning("GitHub import failed for %s/%s: %s", owner, repo, exc)
+        bot.edit_message_text("❌ Could not download this repository. Check that it is public and try again later.", message.chat.id, status.message_id)
+    except Exception:
+        logger.exception("Unexpected GitHub import error for %s/%s", owner, repo)
+        bot.edit_message_text("❌ GitHub import failed. Please try again or contact the owner.", message.chat.id, status.message_id)
 
 
 def github_hosting_list_callback(call):
-    bot.answer_callback_query(
-        call.id,
-        "No GitHub deployments exist yet. Connect the GitHub App and isolated runner to enable this.",
-        show_alert=True
-    )
+    user_id = call.from_user.id
+    hosted = [row[0] for row in user_files.get(user_id, [])]
+    waiting = list((pending_zip_files.get(user_id) or {}).keys())
+    waiting += list((pending_script_files.get(user_id) or {}).keys())
+    lines = ["📦 <b>Your projects</b>"]
+    if hosted:
+        lines.append("\n<b>Hosted projects:</b> " + ", ".join(html.escape(x) for x in hosted[:20]))
+    if waiting:
+        lines.append("\n<b>Waiting for review:</b> " + ", ".join(html.escape(x) for x in waiting[:20]))
+    if not hosted and not waiting:
+        lines.append("\nNo projects found yet.")
+    bot.answer_callback_query(call.id)
+    bot.send_message(call.message.chat.id, "\n".join(lines), parse_mode="HTML")
 
 
 # ============================================================
