@@ -101,6 +101,17 @@ class DashboardActionTests(unittest.TestCase):
         self.assertNotIn("candidates =", body)
         self.assertNotIn("range(8081, 8096)", body)
 
+    def test_database_startup_failures_are_not_swallowed(self):
+        init_start = MAIN.index("def init_db():")
+        load_start = MAIN.index("def load_data():")
+        helper_start = MAIN.index("# --- Helper Functions ---", load_start)
+        init_body = MAIN[init_start:load_start]
+        load_body = MAIN[load_start:helper_start]
+        self.assertIn("startup must stop", init_body)
+        self.assertRegex(init_body, r"except Exception as e:[\\s\\S]*?raise")
+        self.assertIn("startup must stop", load_body)
+        self.assertRegex(load_body, r"except Exception as e:[\\s\\S]*?raise")
+
 
 if __name__ == "__main__":
     unittest.main()
