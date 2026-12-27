@@ -3279,6 +3279,26 @@ def _logic_channel_add(message, override_user_id=None):
         reply_markup=markup
     )
 
+def _logic_github_hosting(message):
+    """Open the GitHub Hosting panel from the persistent reply keyboard."""
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.row(
+        _inline_button("🚀 Host GitHub Repo", callback_data="github_hosting_deploy"),
+        _inline_button("🔗 Connect GitHub", callback_data="github_hosting_connect")
+    )
+    markup.row(_inline_button("📦 My Deployments", callback_data="github_hosting_list"))
+    bot.send_message(
+        message.chat.id,
+        "🐙 <b>GITHUB HOSTING</b>\\n\\n"
+        "GitHub deployment entry point is ready, but setup is incomplete.\\n"
+        "• GitHub OAuth/App: not configured\\n"
+        "• Isolated build/runtime: not configured\\n\\n"
+        "<i>Repositories will not be cloned or executed until the isolated runner is connected. "
+        "Your existing ZIP/file hosting remains unchanged.</i>",
+        reply_markup=markup, parse_mode="HTML"
+    )
+
+
 BUTTON_TEXT_TO_LOGIC = {
     "📢 Updates Channel": _logic_updates_channel,
     "📤 Upload File": _logic_upload_file,
@@ -3296,6 +3316,7 @@ BUTTON_TEXT_TO_LOGIC = {
     "📋 Pending Files": _logic_pending_files,
     "📦 Manual Install": _logic_manual_install,
     "🧩 More Features": _logic_more_features,
+    "🐙 GitHub Hosting": _logic_github_hosting,
     "🛠️ Manual Install": _logic_manual_install,
     "👤 My Info": _logic_my_info,
     "📢 Channel Add": _logic_channel_add,
