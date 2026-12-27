@@ -31,6 +31,7 @@ Set the following environment variables on your hosting provider:
 - The `requirements.txt` contains the bot's own Python runtime dependencies: `pyTelegramBotAPI`, `Flask`, `psutil`, and `requests`. The remaining imports are from Python's standard library.
 - If your hosting panel has separate build and start commands, use `python -m pip install -r requirements.txt` as the build/install command and `python hostbotcode.py` as the start command.
 - Run exactly one polling instance. Multiple replicas using the same bot token will conflict.
+- Configure the platform healthcheck path as `/health/ready`. `/health/live` checks only that the HTTP process responds; `/health/ready` returns success only after startup completes and the persistent SQLite database can be queried. The HTTP server binds only to the provider-injected `PORT` (it does not silently switch to an unreachable fallback port).
 - Uploaded Python projects install their own `requirements.txt` into a project-local `.venv`; this keeps their Python packages separate from the host bot and from other projects. The project is launched with that virtualenv's interpreter.
 - The installer upgrades pip/setuptools/wheel inside the project virtualenv, prefers binary wheels, and has a targeted PyOpenSSL retry for legacy build hooks that fail with `No module named OpenSSL`.
 - Missing Python modules detected during the startup check are installed into that same project's virtualenv (not the host bot's global Python).
