@@ -79,6 +79,28 @@ class DashboardActionTests(unittest.TestCase):
         self.assertIn('"dash_wallet"', MAIN)
         self.assertIn('"dash_userqueue"', MAIN)
 
+    def test_health_endpoints_are_available(self):
+        self.assertIn("@app.route('/health/live')", MAIN)
+        self.assertIn("@app.route('/health/ready')", MAIN)
+        self.assertIn("def health_live():", MAIN)
+        self.assertIn("def health_ready():", MAIN)
+
+    def test_readiness_waits_for_startup_and_checks_database(self):
+        self.assertIn("BOT_READY = False", MAIN)
+        self.assertIn("if not BOT_READY:", MAIN)
+        self.assertIn('connection.execute("SELECT 1").fetchone()', MAIN)
+        self.assertIn("BOT_READY = True", MAIN)
+        self.assertIn("global BOT_READY", MAIN)
+
+    def test_railway_server_binds_only_injected_port(self):
+        start = MAIN.index("def run_flask():")
+        end = MAIN.index("\ndef keep_alive():", start)
+        body = MAIN[start:end]
+        self.assertIn('os.environ.get("PORT", "8080")', body)
+        self.assertIn("app.run(host='0.0.0.0', port=port", body)
+        self.assertNotIn("candidates =", body)
+        self.assertNotIn("range(8081, 8096)", body)
+
 
 if __name__ == "__main__":
     unittest.main()
