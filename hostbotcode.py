@@ -26,6 +26,7 @@ from flask import Flask
 from threading import Thread
 
 app = Flask('')
+BOT_READY = False
 
 # Silence Werkzeug's startup/request logs
 import logging as _logging
@@ -35,8 +36,27 @@ _logging.getLogger('werkzeug').setLevel(_logging.ERROR)
 def home():
     return "I'm ˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼"
 
+@app.route('/health/live')
+def health_live():
+    """Liveness probe: the web process can answer HTTP requests."""
+    return {"ok": True, "service": "Aadi X Host", "status": "alive"}, 200
+
+@app.route('/health/ready')
+def health_ready():
+    """Readiness probe: startup completed and the persistent DB is reachable."""
+    if not BOT_READY:
+        return {"ok": False, "service": "Aadi X Host", "status": "starting"}, 503
+    try:
+        db_path = DATABASE_PATH
+        with sqlite3.connect(db_path, timeout=2) as connection:
+            connection.execute("SELECT 1").fetchone()
+        return {"ok": True, "service": "Aadi X Host", "status": "ready"}, 200
+    except Exception:
+        logger.exception("Readiness check failed")
+        return {"ok": False, "service": "Aadi X Host", "status": "not_ready"}, 503
+
 def _is_port_free(port):
-    """Return True if the port is available to bind."""
+    """Return True if the requested platform port is available to bind."""
     with _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM) as s:
         s.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
         try:
@@ -46,20 +66,18 @@ def _is_port_free(port):
             return False
 
 def run_flask():
-    base_port = int(os.environ.get("PORT", 8080))
-    candidates = [base_port] + [p for p in range(8081, 8096) if p != base_port]
-    for port in candidates:
-        if _is_port_free(port):
-            try:
-                logger.info(f"Flask Keep-Alive starting on port {port}")
-                app.run(host='0.0.0.0', port=port, use_reloader=False)
-                break
-            except Exception as e:
-                logger.warning(f"Flask: failed on port {port}: {e}")
-        else:
-            logger.warning(f"Flask: port {port} in use, skipping...")
-    else:
-        logger.warning("Flask Keep-Alive: no free port found. Bot will run without keep-alive.")
+    # PaaS routers (including Railway) probe the injected PORT. Binding a
+    # fallback port can make the process look healthy locally but unreachable.
+    try:
+        port = int(os.environ.get("PORT", "8080"))
+        if not 1 <= port <= 65535:
+            raise ValueError("PORT must be between 1 and 65535")
+        if not _is_port_free(port):
+            raise RuntimeError(f"Configured PORT {port} is already in use")
+        logger.info(f"Flask health server starting on platform PORT {port}")
+        app.run(host='0.0.0.0', port=port, threaded=True, use_reloader=False)
+    except Exception:
+        logger.exception("Flask health server failed to bind the configured PORT")
 
 def keep_alive():
     t = Thread(target=run_flask)
@@ -5696,6 +5714,8 @@ def check_joined_callback(call):
 # --- Cleanup ---
 # ============================================================
 def cleanup():
+    global BOT_READY
+    BOT_READY = False
     logger.warning("Shutdown. Cleaning up processes...")
     script_keys_to_stop = list(bot_scripts.keys())
     if not script_keys_to_stop: logger.info("No scripts running."); return
@@ -5727,6 +5747,7 @@ if __name__ == '__main__':
     ADVANCED_HANDLERS = register_advanced(bot, OWNER_ID, DATABASE_PATH, UPLOAD_BOTS_DIR, bot_scripts, active_users, user_subscriptions, logger, ADDON_HANDLERS.get("owner"))
     keep_alive()
     setup_command_menu()
+    BOT_READY = True
     logger.info("🚀 Starting polling...")
     while True:
         try:
