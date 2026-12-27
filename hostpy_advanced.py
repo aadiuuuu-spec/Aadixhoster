@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import psutil
+from telebot import types
 
 
 def register_advanced(bot, owner_id, database_path, upload_dir, bot_scripts,
