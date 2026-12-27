@@ -142,3 +142,46 @@ class CommandRegistryTests(unittest.TestCase):
                      "process_approve_zip", "process_reject_zip"):
             self.assertIn("_resolve_pending_upload_callback", functions[name], name)
 
+
+
+    def test_dashboard_dispatch_reports_unavailable_callbacks(self):
+        assert 'handled is False' in MAIN
+        assert 'This dashboard action is unavailable.' in MAIN
+        assert 'ADDON_HANDLERS.get("dashboard_dispatch"' in MAIN
+        assert 'ADVANCED_HANDLERS.get("dashboard_dispatch"' in MAIN
+
+    def test_callback_errors_have_safe_reference_ids_for_log_correlation(self):
+        assert 'error_ref = hashlib.sha256(' in MAIN
+        assert 'Callback failed ref=%s user=%s data=%r error_type=%s' in MAIN
+        assert 'Reference: %s. Please retry' in MAIN
+
+
+    def test_more_features_is_visible_to_users_and_admins(self):
+        tree = ast.parse(MAIN)
+        layouts = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in {
+                        "COMMAND_BUTTONS_LAYOUT_USER_SPEC", "ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC"
+                    }:
+                        layouts[target.id] = {
+                            item.value for row in node.value.elts for item in row.elts
+                            if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                        }
+        assert "🧩 More Features" in layouts["COMMAND_BUTTONS_LAYOUT_USER_SPEC"]
+        assert "🧩 More Features" in layouts["ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC"]
+        assert '"🧩 More Features": _logic_more_features' in MAIN
+
+    def test_more_features_guide_only_lists_registered_user_commands(self):
+        commands = _command_handlers()
+        tree = ast.parse(MAIN)
+        guide = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                     and n.name == "_logic_more_features")
+        source = ast.get_source_segment(MAIN, guide)
+        for command in ("myinfo", "plan_status", "wallet", "wallethistory",
+                        "payrequest", "paymentstatus", "redeem", "referral",
+                        "uploadfile", "checkfiles", "manualinstall", "scanproject",
+                        "tunnel_start", "tunnels", "tunnel_stop", "theme", "ticket"):
+            assert command in commands, f"/{command} is shown but has no registered handler"
+            assert "/" + command in source, f"/{command} missing from More Features guide"

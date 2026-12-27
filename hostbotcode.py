@@ -190,8 +190,8 @@ COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["📢 Updates Channel"],
     ["📤 Upload File", "📂 Check Files"],
     ["⚡ Bot Speed", "📊 Statistics"],
-    ["📦 Manual Install", "👤 My Info"],
-    ["📞 Contact Owner"]
+    ["🧩 More Features", "📦 Manual Install"],
+    ["👤 My Info", "📞 Contact Owner"]
 ]
 ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["📢 Updates Channel"],
@@ -201,8 +201,8 @@ ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["🔒 Lock Bot", "🟢 Run All Code"],
     ["👥 User Management", "📋 Pending Files"],
     ["👑 Admin Panel", "🛠️ Manual Install"],
-    ["📢 Channel Add", "👤 My Info"],
-    ["📞 Contact Owner"]
+    ["🧩 More Features", "📢 Channel Add"],
+    ["👤 My Info", "📞 Contact Owner"]
 ]
 
 # ============================================================
@@ -2702,7 +2702,8 @@ def _logic_send_welcome(message):
         f"⚡ <b>Hosting at a glance</b>\n"
         f"› Upload Python, Node.js or ZIP projects\n"
         f"› Start, stop, restart and view project logs\n"
-        f"› Install project dependencies automatically",
+        f"› Install project dependencies automatically\n"
+        f"› Open 🧩 More Features for plans, wallet, payments, referrals and support",
         footer="Choose an option from the menu below."
     )
     main_reply_markup = create_reply_keyboard_main_menu(user_id)
@@ -2811,6 +2812,46 @@ def _logic_contact_owner(message):
         "Have a question, issue, or suggestion?\n"
         "The owner is ready to help you! 👇",
         reply_markup=markup, parse_mode='Markdown')
+
+def _logic_more_features(message):
+    """Show user-facing hosting tools and the exact commands to use them."""
+    user_id = message.from_user.id
+    if is_user_banned(user_id):
+        bot.reply_to(message, "🚫 You are banned from using this bot.")
+        return
+    if not check_force_join(message):
+        return
+    guide = (
+        "🧩 *More Hosting Features*\n\n"
+        "*Account & plans*\n"
+        "• /myinfo — account, access and project quota\n"
+        "• /plan_status — current plan and expiry\n"
+        ""
+        "• /wallet — wallet balance\n"
+        "• /wallethistory — wallet transactions\n"
+        "• /payrequest — submit a payment reference\n"
+        "• /paymentstatus — check payment review\n"
+        "• /redeem CODE — redeem a coupon\n"
+        "• /referral — get your referral link\n\n"
+        "*Projects & tools*\n"
+        "• /uploadfile — upload Python, Node.js or ZIP\n"
+        "• /checkfiles — manage your projects\n"
+        "• /manualinstall — install project modules\n"
+        "• /scanproject PROJECT — scan your own project\n"
+        "• /tunnel_start PROJECT PORT — create a project tunnel\n"
+        "• /tunnels — view your tunnel links\n"
+        "• /tunnel_stop PROJECT — stop your tunnel\n"
+        "• /theme — choose your panel theme\n\n"
+        "*Help & support*\n"
+        "• /ticket YOUR_ISSUE — contact support\n"
+        "• /updateschannel — updates and announcements\n"
+        "• /contactowner — contact the owner\n\n"
+        "Feature availability depends on your plan, owner settings and host configuration. "
+        "If a feature is unavailable, the bot will explain what is missing."
+    )
+    bot.reply_to(message, guide, parse_mode="Markdown",
+                 reply_markup=create_reply_keyboard_main_menu(user_id))
+
 
 def _logic_my_info(message):
     user_id = message.from_user.id
@@ -3229,6 +3270,7 @@ BUTTON_TEXT_TO_LOGIC = {
     "👥 User Management": _logic_user_management,
     "📋 Pending Files": _logic_pending_files,
     "📦 Manual Install": _logic_manual_install,
+    "🧩 More Features": _logic_more_features,
     "🛠️ Manual Install": _logic_manual_install,
     "👤 My Info": _logic_my_info,
     "📢 Channel Add": _logic_channel_add,
@@ -3795,9 +3837,17 @@ def handle_callbacks(call):
         elif data in {'dash_analyticsx','dash_monitorx','dash_diagnostics','dash_disk','dash_revenue','dash_features','dash_theme','dash_plans','dash_tunnels','dash_templates','dash_janitor'}:
             owner_required_callback(call, lambda c, key=data: ADVANCED_HANDLERS.get("dashboard_routes", {}).get(key, lambda x: bot.answer_callback_query(x.id, "Dashboard action unavailable.", show_alert=True))(c))
         elif data.startswith('addon_'):
-            owner_required_callback(call, lambda c: ADDON_HANDLERS.get("dashboard_dispatch", lambda x: False)(c))
+            def _dispatch_addon(c):
+                handled = ADDON_HANDLERS.get("dashboard_dispatch", lambda x: False)(c)
+                if handled is False:
+                    bot.answer_callback_query(c.id, "This dashboard action is unavailable. Refresh the panel and try again.", show_alert=True)
+            owner_required_callback(call, _dispatch_addon)
         elif data.startswith('adv_'):
-            owner_required_callback(call, lambda c: ADVANCED_HANDLERS.get("dashboard_dispatch", lambda x: False)(c))
+            def _dispatch_advanced(c):
+                handled = ADVANCED_HANDLERS.get("dashboard_dispatch", lambda x: False)(c)
+                if handled is False:
+                    bot.answer_callback_query(c.id, "This dashboard action is unavailable. Refresh the panel and try again.", show_alert=True)
+            owner_required_callback(call, _dispatch_advanced)
         elif data == 'admin_panel': admin_required_callback(call, admin_panel_callback)
         elif data == 'add_admin': owner_required_callback(call, add_admin_init_callback)
         elif data == 'remove_admin': owner_required_callback(call, remove_admin_init_callback)
@@ -3838,9 +3888,23 @@ def handle_callbacks(call):
             bot.answer_callback_query(call.id, "Unknown action.")
             logger.warning(f"Unhandled callback: {data} from {user_id}")
     except Exception as e:
-        logger.error(f"Error handling callback '{data}' for {user_id}: {e}", exc_info=True)
-        try: bot.answer_callback_query(call.id, "Error processing request.", show_alert=True)
-        except Exception: pass
+        # Keep the Telegram alert useful without exposing exception details or secrets.
+        # The reference ID ties the user's screenshot to the full server traceback.
+        error_ref = hashlib.sha256(
+            ("%s:%s:%s" % (call.id, user_id, time.time_ns())).encode("utf-8")
+        ).hexdigest()[:10].upper()
+        logger.exception(
+            "Callback failed ref=%s user=%s data=%r error_type=%s",
+            error_ref, user_id, data, type(e).__name__
+        )
+        try:
+            bot.answer_callback_query(
+                call.id,
+                "Request failed. Reference: %s. Please retry; if it repeats, send this reference to the owner." % error_ref,
+                show_alert=True
+            )
+        except Exception:
+            logger.debug("Callback alert could not be delivered for ref=%s", error_ref, exc_info=True)
 
 def admin_required_callback(call, func_to_run):
     if call.from_user.id not in admin_ids:
