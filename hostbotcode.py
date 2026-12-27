@@ -3284,7 +3284,6 @@ def _logic_github_hosting(message):
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
         _inline_button("🚀 Host GitHub Repo", callback_data="github_hosting_deploy"),
-        _inline_button("🔗 Connect GitHub", callback_data="github_hosting_connect")
     )
     markup.row(_inline_button("📦 My Deployments", callback_data="github_hosting_list"))
     bot.send_message(
@@ -3292,7 +3291,7 @@ def _logic_github_hosting(message):
         "🐙 <b>GITHUB HOSTING</b>\n\n"
         "Import public repositories directly by URL.\n"
         "• Public repo import + security review: available\n"
-        "• Private repositories: OAuth not configured\n"
+        "• Public repositories only\n"
         "• Import limit: 20 MB\n\n"
         "<i>Imports use the existing ZIP approval and runtime workflow. "
         "The source scan is best-effort, not a sandbox.</i>",
@@ -3823,7 +3822,6 @@ def github_hosting_callback(call):
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.row(
         _inline_button("🚀 Import Public Repo", callback_data="github_hosting_deploy"),
-        _inline_button("🔗 GitHub Connection", callback_data="github_hosting_connect")
     )
     markup.row(
         _inline_button("📦 My Projects", callback_data="github_hosting_list"),
@@ -3833,7 +3831,7 @@ def github_hosting_callback(call):
         "🐙 <b>GITHUB HOSTING</b>\n\n"
         "Import a public GitHub repository without manually uploading a ZIP.\n\n"
         "<b>Available:</b> Public repo URL import, archive validation, security scan and owner approval.\n"
-        "• Private repositories: GitHub OAuth not configured\n"
+        "• Public repositories only\n"
         "• Import size limit: 20 MB\n"
         "• Existing ZIP/file hosting: unchanged\n\n"
         "<i>Imported code follows the same approval and runtime path as existing ZIP uploads. "
@@ -3846,18 +3844,6 @@ def github_hosting_callback(call):
     except Exception:
         logger.exception("Could not open GitHub Hosting panel")
         bot.send_message(call.message.chat.id, body, reply_markup=markup, parse_mode="HTML")
-
-
-def github_hosting_connect_callback(call):
-    bot.answer_callback_query(call.id)
-    bot.send_message(
-        call.message.chat.id,
-        "🔗 <b>GitHub connection</b>\n\n"
-        "Public repositories can be imported by URL without a token. "
-        "Private repositories require GitHub App/OAuth, which is not configured. "
-        "Never send a GitHub token in Telegram.",
-        parse_mode="HTML"
-    )
 
 
 def github_hosting_deploy_callback(call):
@@ -4014,7 +4000,6 @@ def handle_callbacks(call):
 
     try:
         if data == 'github_hosting': github_hosting_callback(call)
-        elif data == 'github_hosting_connect': github_hosting_connect_callback(call)
         elif data == 'github_hosting_deploy': github_hosting_deploy_callback(call)
         elif data == 'github_hosting_list': github_hosting_list_callback(call)
         elif data == 'upload': upload_callback(call)
