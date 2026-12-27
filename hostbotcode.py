@@ -3289,11 +3289,11 @@ def _logic_github_hosting(message):
     markup.row(_inline_button("📦 My Deployments", callback_data="github_hosting_list"))
     bot.send_message(
         message.chat.id,
-        "🐙 <b>GITHUB HOSTING</b>\\n\\n"
-        "Import public repositories directly by URL.\\n"
-        "• Public repo import + security review: available\\n"
-        "• Private repositories: OAuth not configured\\n"
-        "• Import limit: 20 MB\\n\\n"
+        "🐙 <b>GITHUB HOSTING</b>\n\n"
+        "Import public repositories directly by URL.\n"
+        "• Public repo import + security review: available\n"
+        "• Private repositories: OAuth not configured\n"
+        "• Import limit: 20 MB\n\n"
         "<i>Imports use the existing ZIP approval and runtime workflow. "
         "The source scan is best-effort, not a sandbox.</i>",
         reply_markup=markup, parse_mode="HTML"
