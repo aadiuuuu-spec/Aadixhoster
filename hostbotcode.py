@@ -2702,7 +2702,8 @@ def _logic_send_welcome(message):
         f"⚡ <b>Hosting at a glance</b>\n"
         f"› Upload Python, Node.js or ZIP projects\n"
         f"› Start, stop, restart and view project logs\n"
-        f"› Install project dependencies automatically",
+        f"› Install project dependencies automatically\n"
+        f"› Open 🧩 More Features for plans, wallet, payments, referrals and support",
         footer="Choose an option from the menu below."
     )
     main_reply_markup = create_reply_keyboard_main_menu(user_id)
