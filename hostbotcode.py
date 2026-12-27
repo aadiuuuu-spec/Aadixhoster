@@ -190,8 +190,8 @@ COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["📢 Updates Channel"],
     ["📤 Upload File", "📂 Check Files"],
     ["⚡ Bot Speed", "📊 Statistics"],
-    ["📦 Manual Install", "👤 My Info"],
-    ["📞 Contact Owner"]
+    ["🧩 More Features", "📦 Manual Install"],
+    ["👤 My Info", "📞 Contact Owner"]
 ]
 ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["📢 Updates Channel"],
@@ -201,8 +201,8 @@ ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["🔒 Lock Bot", "🟢 Run All Code"],
     ["👥 User Management", "📋 Pending Files"],
     ["👑 Admin Panel", "🛠️ Manual Install"],
-    ["📢 Channel Add", "👤 My Info"],
-    ["📞 Contact Owner"]
+    ["🧩 More Features", "📢 Channel Add"],
+    ["👤 My Info", "📞 Contact Owner"]
 ]
 
 # ============================================================
@@ -2812,6 +2812,46 @@ def _logic_contact_owner(message):
         "The owner is ready to help you! 👇",
         reply_markup=markup, parse_mode='Markdown')
 
+def _logic_more_features(message):
+    """Show user-facing hosting tools and the exact commands to use them."""
+    user_id = message.from_user.id
+    if is_user_banned(user_id):
+        bot.reply_to(message, "🚫 You are banned from using this bot.")
+        return
+    if not check_force_join(message):
+        return
+    guide = (
+        "🧩 *More Hosting Features*\n\n"
+        "*Account & plans*\n"
+        "• /myinfo — account, access and project quota\n"
+        "• /plan_status — current plan and expiry\n"
+        "• /plansx — plan catalogue (where enabled)\n"
+        "• /wallet — wallet balance\n"
+        "• /wallethistory — wallet transactions\n"
+        "• /payrequest — submit a payment reference\n"
+        "• /paymentstatus — check payment review\n"
+        "• /redeem CODE — redeem a coupon\n"
+        "• /referral — get your referral link\n\n"
+        "*Projects & tools*\n"
+        "• /uploadfile — upload Python, Node.js or ZIP\n"
+        "• /checkfiles — manage your projects\n"
+        "• /manualinstall — install project modules\n"
+        "• /scanproject PROJECT — scan your own project\n"
+        "• /tunnel_start PROJECT PORT — create a project tunnel\n"
+        "• /tunnels — view your tunnel links\n"
+        "• /tunnel_stop ID — stop your tunnel\n"
+        "• /theme — choose your panel theme\n\n"
+        "*Help & support*\n"
+        "• /ticket YOUR_ISSUE — contact support\n"
+        "• /updateschannel — updates and announcements\n"
+        "• /contactowner — contact the owner\n\n"
+        "Feature availability depends on your plan, owner settings and host configuration. "
+        "If a feature is unavailable, the bot will explain what is missing."
+    )
+    bot.reply_to(message, guide, parse_mode="Markdown",
+                 reply_markup=create_reply_keyboard_main_menu(user_id))
+
+
 def _logic_my_info(message):
     user_id = message.from_user.id
     user_name = message.from_user.first_name or "User"
@@ -3229,6 +3269,7 @@ BUTTON_TEXT_TO_LOGIC = {
     "👥 User Management": _logic_user_management,
     "📋 Pending Files": _logic_pending_files,
     "📦 Manual Install": _logic_manual_install,
+    "🧩 More Features": _logic_more_features,
     "🛠️ Manual Install": _logic_manual_install,
     "👤 My Info": _logic_my_info,
     "📢 Channel Add": _logic_channel_add,
