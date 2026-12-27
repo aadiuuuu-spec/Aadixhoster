@@ -300,7 +300,8 @@ def init_db():
         conn.close()
         logger.info("Database initialized successfully.")
     except Exception as e:
-        logger.error(f"❌ Database initialization error: {e}", exc_info=True)
+        logger.critical(f"❌ Database initialization failed; startup must stop: {e}", exc_info=True)
+        raise
 
 def load_data():
     logger.info("Loading data from database...")
@@ -384,7 +385,8 @@ def load_data():
         conn.close()
         logger.info(f"Data loaded: {len(active_users)} users, {len(user_subscriptions)} subs, {len(admin_ids)} admins, {len(banned_users)} banned.")
     except Exception as e:
-        logger.error(f"❌ Error loading data: {e}", exc_info=True)
+        logger.critical(f"❌ Loading persisted data failed; startup must stop: {e}", exc_info=True)
+        raise
 
 # ============================================================
 # --- Helper Functions ---
