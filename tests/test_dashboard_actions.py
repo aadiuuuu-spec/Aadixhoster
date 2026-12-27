@@ -79,6 +79,39 @@ class DashboardActionTests(unittest.TestCase):
         self.assertIn('"dash_wallet"', MAIN)
         self.assertIn('"dash_userqueue"', MAIN)
 
+    def test_health_endpoints_are_available(self):
+        self.assertIn("@app.route('/health/live')", MAIN)
+        self.assertIn("@app.route('/health/ready')", MAIN)
+        self.assertIn("def health_live():", MAIN)
+        self.assertIn("def health_ready():", MAIN)
+
+    def test_readiness_waits_for_startup_and_checks_database(self):
+        self.assertIn("BOT_READY = False", MAIN)
+        self.assertIn("if not BOT_READY:", MAIN)
+        self.assertIn('connection.execute("SELECT 1").fetchone()', MAIN)
+        self.assertIn("BOT_READY = True", MAIN)
+        self.assertIn("global BOT_READY", MAIN)
+
+    def test_railway_server_binds_only_injected_port(self):
+        start = MAIN.index("def run_flask():")
+        end = MAIN.index("\ndef keep_alive():", start)
+        body = MAIN[start:end]
+        self.assertIn('os.environ.get("PORT", "8080")', body)
+        self.assertIn("app.run(host='0.0.0.0', port=port", body)
+        self.assertNotIn("candidates =", body)
+        self.assertNotIn("range(8081, 8096)", body)
+
+    def test_database_startup_failures_are_not_swallowed(self):
+        init_start = MAIN.index("def init_db():")
+        load_start = MAIN.index("def load_data():")
+        helper_start = MAIN.index("# --- Helper Functions ---", load_start)
+        init_body = MAIN[init_start:load_start]
+        load_body = MAIN[load_start:helper_start]
+        self.assertIn("startup must stop", init_body)
+        self.assertRegex(init_body, r"except Exception as e:[\s\S]*?raise")
+        self.assertIn("startup must stop", load_body)
+        self.assertRegex(load_body, r"except Exception as e:[\s\S]*?raise")
+
 
 if __name__ == "__main__":
     unittest.main()
