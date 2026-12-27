@@ -209,6 +209,7 @@ COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["📤 Upload File", "📂 Check Files"],
     ["⚡ Bot Speed", "📊 Statistics"],
     ["🧩 More Features", "📦 Manual Install"],
+    ["🐙 GitHub Hosting"],
     ["👤 My Info", "📞 Contact Owner"]
 ]
 ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
@@ -220,6 +221,7 @@ ADMIN_COMMAND_BUTTONS_LAYOUT_USER_SPEC = [
     ["👥 User Management", "📋 Pending Files"],
     ["👑 Admin Panel", "🛠️ Manual Install"],
     ["🧩 More Features", "📢 Channel Add"],
+    ["🐙 GitHub Hosting"],
     ["👤 My Info", "📞 Contact Owner"]
 ]
 
@@ -1868,7 +1870,8 @@ def create_main_menu_inline(user_id):
         _inline_button('📊 Statistics', callback_data='stats'),
         _inline_button('📦 Manual Install', callback_data='manual_install'),
         _inline_button('👤 My Info', callback_data='my_info'),
-        _inline_button('📞 Contact Owner', url=f'https://t.me/{YOUR_USERNAME.replace("@", "")}')
+        _inline_button('📞 Contact Owner', url=f'https://t.me/{YOUR_USERNAME.replace("@", "")}'),
+        _inline_button('🐙 GitHub Hosting', callback_data='github_hosting')
     ]
     if user_id in admin_ids:
         admin_buttons = [
@@ -1901,6 +1904,7 @@ def create_main_menu_inline(user_id):
         markup.add(admin_buttons[3], buttons[5])
         markup.add(admin_buttons[7], buttons[6])
         markup.add(buttons[7])
+        markup.add(buttons[8])
     else:
         # User layout:
         # ["📢 Updates Channel"]
@@ -1913,6 +1917,7 @@ def create_main_menu_inline(user_id):
         markup.add(buttons[3], buttons[4])
         markup.add(buttons[5], buttons[6])
         markup.add(buttons[7])
+        markup.add(buttons[8])
     return markup
 
 def create_reply_keyboard_main_menu(user_id):
@@ -3791,6 +3796,60 @@ def _queue_zip_for_approval(file_content, file_name_zip, user_id, project_name, 
             try: shutil.rmtree(temp_dir)
             except Exception: pass
 
+def github_hosting_callback(call):
+    """Show GitHub Hosting without pretending an isolated runner exists."""
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.row(
+        _inline_button("🚀 Host GitHub Repo", callback_data="github_hosting_deploy"),
+        _inline_button("🔗 Connect GitHub", callback_data="github_hosting_connect")
+    )
+    markup.row(
+        _inline_button("📦 My Deployments", callback_data="github_hosting_list"),
+        _inline_button("🔙 Main Menu", callback_data="back_to_main")
+    )
+    body = (
+        "🐙 <b>GITHUB HOSTING</b>\n\n"
+        "Deploy a project directly from a GitHub repository — without asking users to upload a ZIP.\n\n"
+        "<b>Current status:</b> Setup required\n"
+        "• GitHub OAuth/App connection: not configured\n"
+        "• Isolated build/runtime: not configured\n"
+        "• Existing ZIP and file hosting: unchanged\n\n"
+        "<i>GitHub source code will not be cloned or executed until a properly isolated runner is connected. "
+        "This protects the host service and other users' projects.</i>"
+    )
+    try:
+        bot.answer_callback_query(call.id)
+        bot.edit_message_text(body, call.message.chat.id, call.message.message_id,
+                              reply_markup=markup, parse_mode="HTML")
+    except Exception:
+        logger.exception("Could not open GitHub Hosting panel")
+        bot.send_message(call.message.chat.id, body, reply_markup=markup, parse_mode="HTML")
+
+
+def github_hosting_connect_callback(call):
+    bot.answer_callback_query(
+        call.id,
+        "GitHub App/OAuth credentials are not configured yet. Never send a token in Telegram.",
+        show_alert=True
+    )
+
+
+def github_hosting_deploy_callback(call):
+    bot.answer_callback_query(
+        call.id,
+        "Deployment is not enabled yet: an isolated build/runtime must be configured first. No code was executed.",
+        show_alert=True
+    )
+
+
+def github_hosting_list_callback(call):
+    bot.answer_callback_query(
+        call.id,
+        "No GitHub deployments exist yet. Connect the GitHub App and isolated runner to enable this.",
+        show_alert=True
+    )
+
+
 # ============================================================
 # --- Callback Query Handler ---
 # ============================================================
@@ -3809,7 +3868,11 @@ def handle_callbacks(call):
         return
 
     try:
-        if data == 'upload': upload_callback(call)
+        if data == 'github_hosting': github_hosting_callback(call)
+        elif data == 'github_hosting_connect': github_hosting_connect_callback(call)
+        elif data == 'github_hosting_deploy': github_hosting_deploy_callback(call)
+        elif data == 'github_hosting_list': github_hosting_list_callback(call)
+        elif data == 'upload': upload_callback(call)
         elif data == 'check_files': check_files_callback(call)
         elif data.startswith('filep_'): file_control_callback(call)
         elif data.startswith('umfilep_'): um_file_control_callback(call)
