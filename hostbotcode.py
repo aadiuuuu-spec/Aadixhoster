@@ -3290,11 +3290,12 @@ def _logic_github_hosting(message):
     bot.send_message(
         message.chat.id,
         "🐙 <b>GITHUB HOSTING</b>\\n\\n"
-        "GitHub deployment entry point is ready, but setup is incomplete.\\n"
-        "• GitHub OAuth/App: not configured\\n"
-        "• Isolated build/runtime: not configured\\n\\n"
-        "<i>Repositories will not be cloned or executed until the isolated runner is connected. "
-        "Your existing ZIP/file hosting remains unchanged.</i>",
+        "Import public repositories directly by URL.\\n"
+        "• Public repo import + security review: available\\n"
+        "• Private repositories: OAuth not configured\\n"
+        "• Import limit: 20 MB\\n\\n"
+        "<i>Imports use the existing ZIP approval and runtime workflow. "
+        "The source scan is best-effort, not a sandbox.</i>",
         reply_markup=markup, parse_mode="HTML"
     )
 
@@ -3904,7 +3905,7 @@ def process_github_repo_url(message):
         return
 
     match = re.fullmatch(
-        r"(?:https?://)?(?:www\\.)?github\\.com/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})/?",
+        r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})/?",
         raw, re.IGNORECASE
     )
     if not match:
@@ -3959,7 +3960,7 @@ def process_github_repo_url(message):
                 return
             chunks.append(chunk)
         archive_bytes = b"".join(chunks)
-        if not archive_bytes.startswith(b"PK\\x03\\x04"):
+        if not archive_bytes.startswith(b"PK\x03\x04"):
             bot.edit_message_text("❌ GitHub did not return a valid ZIP archive.", message.chat.id, status.message_id)
             return
         _queue_zip_for_approval(archive_bytes, f"{project_name}.zip", user_id, project_name, None, message)
