@@ -142,3 +142,15 @@ class CommandRegistryTests(unittest.TestCase):
                      "process_approve_zip", "process_reject_zip"):
             self.assertIn("_resolve_pending_upload_callback", functions[name], name)
 
+
+
+    def test_dashboard_dispatch_reports_unavailable_callbacks(self):
+        assert 'handled is False' in MAIN
+        assert 'This dashboard action is unavailable.' in MAIN
+        assert 'ADDON_HANDLERS.get("dashboard_dispatch"' in MAIN
+        assert 'ADVANCED_HANDLERS.get("dashboard_dispatch"' in MAIN
+
+    def test_callback_errors_have_safe_reference_ids_for_log_correlation(self):
+        assert 'error_ref = hashlib.sha256(' in MAIN
+        assert 'Callback failed ref=%s user=%s data=%r error_type=%s' in MAIN
+        assert 'Reference: %s. Please retry' in MAIN
