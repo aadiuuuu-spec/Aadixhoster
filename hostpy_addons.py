@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 import requests
+from telebot import types
 
 
 def register_addons(bot, owner_id, database_path, data_dir, logger, subscription_cache=None, active_user_ids=None, upload_dir=None):

@@ -14,6 +14,17 @@ class DashboardActionTests(unittest.TestCase):
         for source in (MAIN, ADDONS, ADVANCED):
             ast.parse(source)
 
+    def test_addon_modules_import_telegram_types_explicitly(self):
+        for source in (ADDONS, ADVANCED):
+            tree = ast.parse(source)
+            imported = any(
+                isinstance(node, ast.ImportFrom)
+                and node.module == "telebot"
+                and any(alias.name == "types" for alias in node.names)
+                for node in tree.body
+            )
+            self.assertTrue(imported, "dashboard module must import telebot.types itself")
+
     def test_home_callback_uses_bot_instance_not_callback_bot(self):
         start = MAIN.index("def _dashboard_home_callback(call):")
         end = MAIN.index("\ndef _dashboard_user_queue", start)
